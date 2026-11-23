@@ -11,6 +11,15 @@ stream puts one request first.
 
 Live: https://tix.2-29-187-39.sslip.io
 
+![The hall after 600 robots rushed for the best free seat: it fills from the stage outward](docs/hall-desktop.png)
+
+A fan presses Best free seat and gets the free seat nearest the stage, in yellow;
+the counters show 601 seats sold and none sold twice:
+
+![A fan buys the best free seat](docs/hall-buy.png)
+
+<img src="docs/hall-mobile.png" width="260" alt="The hall on a phone; a seat another fan bought shows in green">
+
 ### Layout
 
 | Path                 | What it holds                                                      |
@@ -20,6 +29,8 @@ Live: https://tix.2-29-187-39.sslip.io
 | `scripts/setup.sh`   | creates the streams, ACLs and the box office on the X2 server      |
 | `scripts/deploy.sh`  | builds the page and copies it to the server                        |
 | `deploy/Caddyfile`   | TLS, the static page, and the relay of `/.well-known/x2` to X2     |
+| `scripts/shot.mjs`   | screenshots the live page in headless Chrome once it connects      |
+| `docs/`              | the screenshots this README shows                                  |
 
 - `vendor/x2sdk/` is a copy of `ts/lib_x2cli` and `ts/gen` of the x2sdk 0.2.1 image,
   the version the server runs.  The SDK has no npm package yet; replace the copy when
@@ -44,6 +55,7 @@ pnpm dev                     # http://127.0.0.1:5194, relays to the demo server
 TIX_GW=http://127.0.0.1:3000 pnpm dev   # relays to a local X2 instead
 scripts/setup.sh -reset      # open a new sale: every seat goes back on sale
 scripts/deploy.sh            # build and publish the page
+node scripts/shot.mjs https://tix.2-29-187-39.sslip.io/ docs/hall-desktop.png 1440 900
 ```
 
 Send 600 robots for the best free seat, on the server:
