@@ -11,10 +11,13 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:office": "esbuild office/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist-office/boxoffice.mjs",
+    "test": "esbuild office/hall.test.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist-office/hall.test.mjs && node --test dist-office/hall.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^25.0.3",
+    "esbuild": "0.25.12",
     "typescript": "^5.9.3",
     "vite": "^6.4.2"
   }
