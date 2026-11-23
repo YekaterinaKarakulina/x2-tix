@@ -2,9 +2,9 @@
 
 x2-tix is the hall page of the Tickets demo of [X2](https://github.com/algox2/x2sdk)
 as an app of its own.  A fan opens the page, clicks a seat, and the page writes a
-request to the X2 stream `/public/tix/req`.  The box office, `samp_tix -serve`, runs
-on the X2 server as a user process, reads the requests in stream order, sells each
-seat to the first request that names it free, and writes one reply per request to
+request to the X2 stream `/public/tix/req`.  The box office (`office/`), a TypeScript
+program on the X2 client, reads the requests in stream order, sells each seat to the
+first request that names it free, and writes one reply per request to
 `/public/tix/reply`.  The page reads the replies and colors each seat by who holds
 it.  Two fans who click one seat at once get one seat and one refusal, since the
 stream puts one request first.
@@ -26,9 +26,10 @@ the counters show 601 seats sold and none sold twice:
 |----------------------|--------------------------------------------------------------------|
 | `src/`               | the hall page: the seat map, the X2 service, the view              |
 | `vendor/x2sdk/`      | the X2 TypeScript client and generated message types, SDK 0.2.1    |
-| `scripts/setup.sh`   | creates the streams, ACLs and the box office on the X2 server      |
-| `scripts/deploy.sh`  | builds the page and copies it to the server                        |
-| `deploy/Caddyfile`   | TLS, the static page, and the relay of `/.well-known/x2` to X2     |
+| `office/`            | the box office: `hall.ts` decides and recovers, `main.ts` runs it  |
+| `scripts/setup.sh`   | prepares the server: streams, ACLs, the X2 user tix, the unit      |
+| `scripts/deploy.sh`  | checks, builds and publishes the page and the box office           |
+| `deploy/`            | Caddyfile, the systemd unit `x2-tix`, the operator command `tix`   |
 | `scripts/shot.mjs`   | screenshots the live page in headless Chrome once it connects      |
 | `docs/`              | the screenshots this README shows                                  |
 
@@ -38,12 +39,29 @@ the counters show 601 seats sold and none sold twice:
 - The page dials X2 at its own origin, `/.well-known/x2`, so the page and the relay
   share one host name.
 
+### The box office
+
+The reply stream is the box office's record of what it did, in order.  A box office that
+starts reads it to its eof and holds the hall it records: a reset frees every seat, a
+reply with ok:Y sells its seat.  It then reads the request and control streams from their
+start, passes over each request the replies answered and each reset they echo, and decides
+every later input live.  It exits on any failure, a lost connection among them, and systemd
+starts it again; a crash between a decision and its reply leaves no reply, so the restart
+decides that input again, and no seat sells twice.  `office/hall.test.ts` checks a crash
+after every prefix of the replies.
+
+- A reset counts only from `/public/tix/ctl`, which the X2 user `tix` alone writes; anyone
+  writes requests.  The box office signs in as `tix` with the token in `/etc/x2-tix/token`.
+- At start the box office reads the request stream from its first record, a read that grows
+  with every sale; a checkpoint of the read positions would bound it.
+
 ### The server
 
 One Hetzner CPX32 (4 vCPU, 8 GB, Ubuntu 24.04) runs `ghcr.io/algox2/x2sdk:0.2.1` in
 podman as the systemd service `x2`.  The podman volume `x2temp` holds the instance
-directory, and the container starts X2 with `x2sup -temp -reusefs`, so streams and
-the box office survive a restart and a reboot.  X2 listens on `127.0.0.1:3000` alone;
+directory, and the container starts X2 with `x2sup -temp -reusefs`, so streams survive
+a restart and a reboot.  The box office runs in a `node:24-slim` container as the
+systemd service `x2-tix`.  X2 listens on `127.0.0.1:3000` alone;
 Caddy serves the console at https://2-29-187-39.sslip.io and the page at
 https://tix.2-29-187-39.sslip.io.
 
@@ -53,15 +71,18 @@ https://tix.2-29-187-39.sslip.io.
 pnpm install
 pnpm dev                     # http://127.0.0.1:5194, relays to the demo server
 TIX_GW=http://127.0.0.1:3000 pnpm dev   # relays to a local X2 instead
-scripts/setup.sh -reset      # open a new sale: every seat goes back on sale
-scripts/deploy.sh            # build and publish the page
+pnpm test                    # the box office's decisions and recovery
+scripts/setup.sh             # prepare a server, once
+scripts/deploy.sh            # check, build and publish the page and the box office
 node scripts/shot.mjs https://tix.2-29-187-39.sslip.io/ docs/hall-desktop.png 1440 900
 ```
 
-Send 600 robots for the best free seat, on the server:
+On the server, `tix` runs the operator's commands:
 
 ```bash
-ssh root@2.29.187.39 "podman exec x2 bash -c 'samp_tix -sim -nmsg:600 -rate:60 -client:bot | x2write -r -q -payload:x2msg /public/tix/req'"
+ssh root@2.29.187.39 tix reset                   # open a new sale: every seat goes back on sale
+ssh root@2.29.187.39 tix sim -nmsg:600 -rate:60  # 600 robots for the best free seat
+ssh root@2.29.187.39 tix log                     # follow the box office
 ```
 
 ### License

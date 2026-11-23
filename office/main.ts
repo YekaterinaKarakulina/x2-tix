@@ -93,19 +93,21 @@ async function All(reader: Reader): Promise<Uint8Array[]> {
 // Answer each record READER brings with TAKE, writing what it returns to WRITER.  The
 // decision and the publish happen in one turn of the event loop, so the replies go out in the
 // order the box office decided them.  A read of the tail never ends, so an end is a failure.
+// It logs each reset, and the sold count as it reaches each hundred and the full hall.
 async function Follow(name: string, reader: Reader, take: (p: Uint8Array) => Uint8Array | null, writer: Writer, office: BoxOffice) {
   for (;;) {
     const m = await reader.next()
     if (m === null) {
       Fail(`the read of ${name} ended`)
     }
+    const before = office.hall.nsold
     const out = take(m.payload)
     if (out) {
       await writer.publish([out])
       const sold = office.hall.nsold
       if (name === CTL) {
         Log(`tix.reset  pos:${m.pos}`)
-      } else if (sold % 100 === 0 || sold === office.hall.nseat) {
+      } else if (sold !== before && (sold % 100 === 0 || sold === office.hall.nseat)) {
         Log(`tix.sold  nsold:${sold}`)
       }
     }

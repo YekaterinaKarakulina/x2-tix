@@ -1,0 +1,11 @@
+#!/bin/bash
+# The operator's box office command on the server, /usr/local/bin/tix:
+#   tix reset                         open a new sale
+#   tix sim -nmsg:600 -rate:60        send robots for the best free seat
+#   tix log                           follow the box office's log
+case "${1:-}" in
+    log) exec journalctl -u x2-tix -f -n 50 ;;
+    reset|sim) ;;
+    *) echo "usage: tix reset | sim [-nmsg:N] [-rate:N] [-client:NAME] | log" >&2; exit 1 ;;
+esac
+exec podman run --rm --network host -v /opt/x2-tix/boxoffice.mjs:/app/boxoffice.mjs:ro -v /etc/x2-tix/token:/run/x2-tix/token:ro -e X2TOKEN_FILE=/run/x2-tix/token docker.io/library/node:24-slim node /app/boxoffice.mjs "$@"

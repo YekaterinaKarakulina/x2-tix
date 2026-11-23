@@ -13,15 +13,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Target: tssamp_tix (custom) -- The samp_tix page: the concert hall, where a fan buys a seat and watches every seat sell
-// Source: ts/samp_tix/src/service.ts
+// From x2 ts/samp_tix/src/service.ts (SDK 0.2.1).
 //
 
 // The box office as the page knows it, and the page as one of its buyers.
 //
 // A buyer asks for a seat by writing an ams.SampTixReqMsg to /public/tix/req:
 // a seat number, or 0 for the best free seat, the buyer's name and a nonce.
-// samp_tix reads the requests in the order the stream holds them and sells
+// The box office (office/) reads the requests in the order the stream holds them and sells
 // each seat to the first request that names it free.  It writes one
 // ams.SampTixReplyMsg per request to /public/tix/reply: the seat sold, or
 // ok:N with seat 0 when the seat is taken or the hall is sold out.
@@ -198,8 +197,8 @@ export class Service {
   }
 
   // Join, and when the gateway refuses an open, as it does for a stream that
-  // does not exist yet, wait RETRY_MS and ask again.  The Demo script's first
-  // step makes the streams, and grants the page the write it needs.
+  // does not exist yet, wait RETRY_MS and ask again.  scripts/setup.sh makes
+  // the streams, and anyone may write the requests.
   #tryJoin() {
     this.#join().catch((e) => {
       if (this.status !== 'failed') {

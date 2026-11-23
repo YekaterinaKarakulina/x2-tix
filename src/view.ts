@@ -13,8 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Target: tssamp_tix (custom) -- The samp_tix page: the concert hall, where a fan buys a seat and watches every seat sell
-// Source: ts/samp_tix/src/view.ts
+// From x2 ts/samp_tix/src/view.ts (SDK 0.2.1).
 //
 
 // The hall as a fan sees it: the stage, every seat coloured by who holds it,

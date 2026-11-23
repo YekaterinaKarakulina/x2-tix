@@ -13,13 +13,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Target: tssamp_tix (custom) -- The samp_tix page: the concert hall, where a fan buys a seat and watches every seat sell
-// Source: ts/samp_tix/src/hall.ts
+// From x2 ts/samp_tix/src/hall.ts (SDK 0.2.1).
 //
 
 // The layout of the hall: where each seat number sits and what a fan calls it.
 //
-// samp_tix numbers its seats from the stage outward and sells the lowest free
+// The box office numbers its seats from the stage outward and sells the lowest free
 // number as the best free seat, so the numbering is the order the hall fills
 // in.  Seats 1 to 200 are the floor, ten rows of twenty, row 1 at the stage.
 // Seats 201 to 1000 are the eight stands, five rows of twenty each: first row 1
