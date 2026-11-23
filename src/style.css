@@ -1,0 +1,337 @@
+/* The concert hall: a dark room, a lit stage, and seats coloured by who holds them. */
+:root {
+  --bg: #0d0f1a;
+  --panel: #161a2b;
+  --line: #2a3050;
+  --text: #e6e8f2;
+  --dim: #8a90ad;
+  --free: #3a4060;
+  --robot: #5b6fd6;
+  --fan: #2fc9a8;
+  --mine: #ffc83d;
+  --clash: #ff4d5e;
+  --stage: #ff7ac6;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* The page is exactly the window's height: the hall takes what the rows above and below it leave. */
+.app {
+  max-width: 1180px;
+  height: 100vh;
+  margin: 0 auto;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.app > * {
+  flex: none;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.title {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.artist {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: 6px;
+  color: var(--stage);
+}
+
+.venue {
+  color: var(--dim);
+}
+
+.status {
+  font-size: 13px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+
+.status.live {
+  color: var(--fan);
+  border-color: var(--fan);
+}
+
+.status.failed,
+.status.offline {
+  color: var(--clash);
+  border-color: var(--clash);
+}
+
+.counts {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.count {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.count.double {
+  color: var(--fan);
+}
+
+.count.double.bad {
+  color: var(--clash);
+  border-color: var(--clash);
+}
+
+/* The whole hall fits the space left, so a tile shorter than the page still shows every stand. */
+.app > .hall {
+  flex: 1 1 0;
+  min-height: 160px;
+  width: 100%;
+  height: 0;
+  background: radial-gradient(ellipse at 50% 0%, #241a3a 0%, var(--bg) 60%);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  touch-action: manipulation;
+}
+
+.stage rect {
+  fill: #2a1830;
+  stroke: var(--stage);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 12px rgba(255, 122, 198, 0.55));
+}
+
+.stage text {
+  fill: var(--stage);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 8px;
+}
+
+.section rect {
+  fill: none;
+  stroke: var(--line);
+  stroke-dasharray: 3 4;
+}
+
+.section text {
+  fill: var(--dim);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.seat {
+  cursor: pointer;
+  transition: fill 0.25s;
+}
+
+.seat.free {
+  fill: var(--free);
+}
+
+.seat.free:hover {
+  fill: #6a7299;
+}
+
+.seat.robot {
+  fill: var(--robot);
+}
+
+.seat.fan {
+  fill: var(--fan);
+}
+
+.seat.mine {
+  fill: var(--mine);
+  stroke: #fff;
+  stroke-width: 1.5;
+}
+
+.pulse {
+  fill: none;
+  stroke-width: 2;
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulse 0.9s ease-out forwards;
+}
+
+.pulse.sold {
+  stroke: #ffffff;
+}
+
+.pulse.clash {
+  stroke: var(--clash);
+  stroke-width: 3;
+}
+
+@keyframes pulse {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: scale(3);
+    opacity: 0;
+  }
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.foot button {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.foot button.best {
+  border-color: var(--mine);
+  color: var(--mine);
+}
+
+.back {
+  visibility: hidden;
+}
+
+.result {
+  font-weight: 600;
+}
+
+.result.ok {
+  color: var(--mine);
+}
+
+.result.no {
+  color: var(--clash);
+}
+
+.you {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.legend {
+  display: flex;
+  gap: 12px;
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.swatch.free {
+  background: var(--free);
+}
+
+.swatch.robot {
+  background: var(--robot);
+}
+
+.swatch.fan {
+  background: var(--fan);
+}
+
+.swatch.mine {
+  background: var(--mine);
+}
+
+/* My requests: what this page asked for and what the box office answered, newest first. */
+.attempts {
+  max-height: 30vh;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 14px;
+}
+
+.attempt-title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--dim);
+  text-transform: uppercase;
+}
+
+.attempt-list {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.attempt.ok {
+  color: var(--mine);
+}
+
+.attempt.no {
+  color: var(--clash);
+}
+
+.attempt.wait {
+  color: var(--dim);
+}
+
+@media (max-width: 720px) {
+  .app {
+    padding: 8px;
+  }
+
+  .artist {
+    font-size: 22px;
+  }
+
+  .legend {
+    margin-left: 0;
+  }
+}

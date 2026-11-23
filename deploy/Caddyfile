@@ -1,0 +1,20 @@
+# Caddy on the demo server, /etc/caddy/Caddyfile.  X2's console and its gateway relay
+# listen on 127.0.0.1:3000 alone; Caddy is the one way in, over TLS.
+
+# The X2 console, for the operator (sign in with the root token).
+2-29-187-39.sslip.io {
+	encode gzip
+	reverse_proxy 127.0.0.1:3000
+}
+
+# The x2-tix hall page, and the gateway relay it dials at its own origin.
+tix.2-29-187-39.sslip.io {
+	encode gzip
+	handle /.well-known/x2* {
+		reverse_proxy 127.0.0.1:3000
+	}
+	handle {
+		root * /srv/x2-tix
+		file_server
+	}
+}
