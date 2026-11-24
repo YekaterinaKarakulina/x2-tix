@@ -19,7 +19,8 @@ import { readFileSync } from 'node:fs'
 import { Client, TAIL, type ClientEvent } from '../vendor/x2sdk/lib_x2cli/client'
 import { Reader } from '../vendor/x2sdk/lib_x2cli/reader'
 import { openWriter, type Writer } from '../vendor/x2sdk/lib_x2cli/writer'
-import { BoxOffice, Count, NSEAT, Replay, ReqRecord, ResetRecord } from './hall'
+import { BoxOffice, Count, NSEAT, Replay } from './hall'
+import { ReqRecord, ResetRecord } from '../src/tixmsg'
 
 const REQ = '/public/tix/req'
 const CTL = '/public/tix/ctl'
@@ -166,13 +167,13 @@ async function Main(argv: string[]) {
   } else if (cmd === 'reset') {
     const client = Opt(args, 'client', 'ops')
     const nonce = BigInt(Date.now())
-    await Send(CTL, [ResetRecord(nonce, client)], 1)
+    await Send(CTL, [ResetRecord({ nonce, client })], 1)
     Log(`tix.reset_sent  nonce:${nonce}  client:${client}`)
   } else {
     const n = PosInt(args, 'nmsg', 600)
     const rate = PosInt(args, 'rate', 60)
     const client = Opt(args, 'client', 'bot')
-    const records = Array.from({ length: n }, (_, i) => ReqRecord(BigInt(i + 1), 0, `${client}${i + 1}`))
+    const records = Array.from({ length: n }, (_, i) => ReqRecord({ nonce: BigInt(i + 1), seat: 0, client: `${client}${i + 1}` }))
     await Send(REQ, records, rate)
     Log(`tix.sim_sent  nmsg:${n}  rate:${rate}  client:${client}`)
   }

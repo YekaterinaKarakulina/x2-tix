@@ -24,8 +24,8 @@ the counters show 601 seats sold and none sold twice:
 
 | Path                 | What it holds                                                      |
 |----------------------|--------------------------------------------------------------------|
-| `src/`               | the hall page: the seat map, the X2 service, the view              |
-| `vendor/x2sdk/`      | the X2 TypeScript client and generated message types, SDK 0.2.1    |
+| `src/`               | the hall page, and `tixmsg.ts`, the app's messages                 |
+| `vendor/x2sdk/`      | the X2 TypeScript client, SDK 0.2.1                                |
 | `office/`            | the box office: `hall.ts` decides and recovers, `main.ts` runs it  |
 | `scripts/setup.sh`   | prepares a server from a fresh Ubuntu: X2, Caddy, streams, units   |
 | `scripts/deploy.sh`  | checks, builds and publishes the page and the box office           |
@@ -36,6 +36,9 @@ the counters show 601 seats sold and none sold twice:
 - `vendor/x2sdk/` is a copy of `ts/lib_x2cli` and `ts/gen` of the x2sdk 0.2.1 image,
   the version the server runs.  The SDK has no npm package yet; replace the copy when
   the server moves to a new SDK.
+- `src/tixmsg.ts` holds the app's messages (request, reply, reset), which the SDK no longer
+  carries.  Their wire layout is that of 0.2.1's `ams.SampTix*`, so the streams' records
+  read the same; `office/hall.test.ts` checks the bytes.
 - The page dials X2 at its own origin, `/.well-known/x2`, so the page and the relay
   share one host name.
 

@@ -11,15 +11,16 @@
 // 7. Check that a restart reading the control stream before the request stream keeps the hall.
 // 8. Check that a request stream that disagrees with the replies stops the start.
 // 9. Check that the count takes the sale since the last reset, and counts a seat sold twice.
+// 10. Check that each message encodes to the bytes x2sdk 0.2.1 wrote for it, and decodes back.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import * as ams from '../vendor/x2sdk/gen/ams_gen'
-import { BoxOffice, Count, Replay, ReplyRecord, ReqRecord, ResetRecord, TypeOf } from './hall'
+import { BoxOffice, Count, Replay } from './hall'
+import { ReplyOf, ReplyRecord, ReqOf, ReqRecord, ResetOf, ResetRecord } from '../src/tixmsg'
 
 type Input = { stream: 'req' | 'ctl'; rec: Uint8Array }
-const req = (nonce: number, seat: number, client: string): Input => ({ stream: 'req', rec: ReqRecord(BigInt(nonce), seat, client) })
-const reset = (nonce: number): Input => ({ stream: 'ctl', rec: ResetRecord(BigInt(nonce), 'ops') })
+const req = (nonce: number, seat: number, client: string): Input => ({ stream: 'req', rec: ReqRecord({ nonce: BigInt(nonce), seat, client }) })
+const reset = (nonce: number): Input => ({ stream: 'ctl', rec: ResetRecord({ nonce: BigInt(nonce), client: 'ops' }) })
 
 // Feed INPUTS to OFFICE in order and return the records it writes.
 function Run(office: BoxOffice, inputs: Input[]): Uint8Array[] {
@@ -36,10 +37,10 @@ function Run(office: BoxOffice, inputs: Input[]): Uint8Array[] {
 // The replies as text: seat:N ok:Y/N for each reply, RESET for each echo.
 function Text(out: Uint8Array[]): string[] {
   return out.map((p) => {
-    if (TypeOf(p) === ams.ams_Msgtype.SampTixResetMsg) {
-      return 'RESET'
+    const m = ReplyOf(p)
+    if (!m) {
+      return ResetOf(p) ? 'RESET' : 'OTHER'
     }
-    const m = ams.SampTixReplyMsg_Decode(new DataView(p.buffer, p.byteOffset, p.byteLength), 0)
     return `${m.client} want:${m.want} seat:${m.seat} ok:${m.ok ? 'Y' : 'N'}`
   })
 }
@@ -49,10 +50,10 @@ function SoldTwice(out: Uint8Array[]): number {
   let owner = new Set<number>()
   let ret = 0
   for (const p of out) {
-    if (TypeOf(p) === ams.ams_Msgtype.SampTixResetMsg) {
+    const m = ReplyOf(p)
+    if (ResetOf(p)) {
       owner = new Set()
-    } else {
-      const m = ams.SampTixReplyMsg_Decode(new DataView(p.buffer, p.byteOffset, p.byteLength), 0)
+    } else if (m) {
       if (m.ok && owner.has(m.seat)) ret++
       if (m.ok) owner.add(m.seat)
     }
@@ -82,7 +83,7 @@ test('2. a reset on the control stream frees every seat and is echoed', () => {
 
 test('3. a reset a buyer writes to the request stream writes nothing', () => {
   const office = fresh()
-  const out = Run(office, [req(1, 0, 'a'), { stream: 'req', rec: ResetRecord(7n, 'fan') }, req(2, 0, 'b')])
+  const out = Run(office, [req(1, 0, 'a'), { stream: 'req', rec: ResetRecord({ nonce: 7n, client: 'fan' }) }, req(2, 0, 'b')])
   assert.deepEqual(Text(out), ['a want:0 seat:1 ok:Y', 'b want:0 seat:2 ok:Y'])
 })
 
@@ -133,6 +134,22 @@ test('8. a request stream that disagrees with the replies stops the start', () =
 test('9. the count takes the sale since the last reset, and counts a seat sold twice', () => {
   const sale = Run(fresh(4), SALE)
   assert.deepEqual(Count(sale), { nsold: 2, ntwice: 0, nrefused: 0, nreset: 2 })
-  const forged = [...sale, ReplyRecord(99n, 2, 2, 'x'), ReplyRecord(100n, 0, 0, 'y')]
+  const forged = [...sale, ReplyRecord({ nonce: 99n, want: 2, seat: 2, ok: true, client: 'x' }), ReplyRecord({ nonce: 100n, want: 0, seat: 0, ok: false, client: 'y' })]
   assert.deepEqual(Count(forged), { nsold: 2, ntwice: 1, nrefused: 1, nreset: 2 })
+})
+
+// The bytes x2sdk 0.2.1's ams.SampTix*_Encode wrote for these messages.
+const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
+test('10. each message encodes to the bytes x2sdk 0.2.1 wrote for it, and decodes back', () => {
+  const req = { nonce: 123456789012345n, seat: 7, client: 'fan-ab3d\u00e9' }
+  const reply = { nonce: 123456789012345n, want: 0, seat: 214, ok: true, client: 'fan-ab3d\u00e9' }
+  const reset = { nonce: 1795506687792n, client: 'ops' }
+  assert.equal(hex(ReqRecord(req)), 'f90700001e00000079df0d86487000000700000066616e2d61623364c3a9')
+  assert.equal(hex(ReplyRecord(reply)), 'fa0700002300000079df0d864870000000000000d60000000166616e2d61623364c3a9')
+  assert.equal(hex(ResetRecord(reset)), 'fc0700001300000030cf890ca20100006f7073')
+  assert.deepEqual(ReqOf(ReqRecord(req)), req)
+  assert.deepEqual(ReplyOf(ReplyRecord(reply)), reply)
+  assert.deepEqual(ResetOf(ResetRecord(reset)), reset)
+  assert.equal(ReplyOf(ReqRecord(req)), null)
+  assert.equal(ReqOf(new Uint8Array([0xf9, 0x07, 0, 0])), null)
 })

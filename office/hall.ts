@@ -1,10 +1,10 @@
 // The box office's logic, apart from the network: the hall, the decision for each request,
 // and the recovery of both from the reply stream.
 //
-// A buyer writes an ams.SampTixReqMsg to /public/tix/req: a seat, or 0 for the best free seat,
+// A buyer writes a request (src/tixmsg.ts) to /public/tix/req: a seat, or 0 for the best free seat,
 // the free seat nearest the stage, which has the lowest number.  The box office answers each
-// request with one ams.SampTixReplyMsg on /public/tix/reply: the seat sold, or ok:N.  An operator
-// writes an ams.SampTixResetMsg to /public/tix/ctl to open a new sale; the box office frees every
+// request with one reply on /public/tix/reply: the seat sold, or ok:N.  An operator
+// writes a reset to /public/tix/ctl to open a new sale; the box office frees every
 // seat and echoes the reset among the replies.  A reset a buyer writes to the request stream
 // writes nothing.
 //
@@ -16,38 +16,9 @@
 // start decides that input again from the hall the replies record.  Each seat thus sells once
 // across any number of restarts.
 
-import * as ams from '../vendor/x2sdk/gen/ams_gen'
+import { ReplyOf, ReplyRecord, ReqOf, ResetOf } from '../src/tixmsg'
 
 export const NSEAT = 1000
-
-// The message type of record PAYLOAD, or 0 when it is too short to carry one.
-export function TypeOf(payload: Uint8Array): number {
-  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
-  return payload.length >= 8 ? view.getUint32(0, true) : 0
-}
-
-function ViewOf(payload: Uint8Array): DataView {
-  return new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
-}
-
-// The record frame of request NONCE of CLIENT for SEAT.
-export function ReqRecord(nonce: bigint, seat: number, client: string): Uint8Array {
-  const buf = new Uint8Array(64 + 3 * client.length)
-  return buf.subarray(0, ams.SampTixReqMsg_Encode(new DataView(buf.buffer), 0, new ams.SampTixReqMsg(nonce, seat, client)))
-}
-
-// The record frame of the reply to request NONCE of CLIENT for WANT: SEAT sold, or 0 refused.
-export function ReplyRecord(nonce: bigint, want: number, seat: number, client: string): Uint8Array {
-  const buf = new Uint8Array(64 + 3 * client.length)
-  const msg = new ams.SampTixReplyMsg(nonce, want, seat, seat > 0, client)
-  return buf.subarray(0, ams.SampTixReplyMsg_Encode(new DataView(buf.buffer), 0, msg))
-}
-
-// The record frame of reset NONCE of CLIENT.
-export function ResetRecord(nonce: bigint, client: string): Uint8Array {
-  const buf = new Uint8Array(64 + 3 * client.length)
-  return buf.subarray(0, ams.SampTixResetMsg_Encode(new DataView(buf.buffer), 0, new ams.SampTixResetMsg(nonce, client)))
-}
 
 // The seats of the hall, numbered 1 to the seat count from the stage outward, each free or held
 // by its buyer.
@@ -121,12 +92,11 @@ export interface Log {
 export function Replay(replies: Iterable<Uint8Array>, nseat = NSEAT): Log {
   const ret: Log = { hall: new Hall(nseat), answered: [], nreset: 0 }
   for (const payload of replies) {
-    const type = TypeOf(payload)
-    if (type === ams.ams_Msgtype.SampTixResetMsg) {
+    const msg = ReplyOf(payload)
+    if (ResetOf(payload)) {
       ret.hall.reset()
       ret.nreset++
-    } else if (type === ams.ams_Msgtype.SampTixReplyMsg) {
-      const msg = ams.SampTixReplyMsg_Decode(ViewOf(payload), 0)
+    } else if (msg) {
       if (msg.ok) {
         ret.hall.sell(msg.seat, msg.client)
       }
@@ -150,13 +120,12 @@ export function Count(replies: Iterable<Uint8Array>): Tally {
   let sold = new Map<number, number>()
   const ret: Tally = { nsold: 0, ntwice: 0, nrefused: 0, nreset: 0 }
   for (const payload of replies) {
-    const type = TypeOf(payload)
-    if (type === ams.ams_Msgtype.SampTixResetMsg) {
+    const msg = ReplyOf(payload)
+    if (ResetOf(payload)) {
       sold = new Map()
       ret.nrefused = 0
       ret.nreset++
-    } else if (type === ams.ams_Msgtype.SampTixReplyMsg) {
-      const msg = ams.SampTixReplyMsg_Decode(ViewOf(payload), 0)
+    } else if (msg) {
       if (msg.ok) {
         sold.set(msg.seat, (sold.get(msg.seat) ?? 0) + 1)
       } else {
@@ -195,8 +164,8 @@ export class BoxOffice {
   // request stream and the replies disagree: the reply names another request than the one read.
   request(payload: Uint8Array): Uint8Array | null {
     let ret: Uint8Array | null = null
-    if (TypeOf(payload) === ams.ams_Msgtype.SampTixReqMsg) {
-      const req = ams.SampTixReqMsg_Decode(ViewOf(payload), 0)
+    const req = ReqOf(payload)
+    if (req) {
       if (this.#next < this.#answered.length) {
         const a = this.#answered[this.#next]
         if (a.nonce !== req.nonce || a.want !== req.seat || a.client !== req.client) {
@@ -211,7 +180,7 @@ export class BoxOffice {
         if (seat > 0) {
           this.hall.sell(seat, req.client)
         }
-        ret = ReplyRecord(req.nonce, req.seat, seat, req.client)
+        ret = ReplyRecord({ nonce: req.nonce, want: req.seat, seat, ok: seat > 0, client: req.client })
       }
     }
     return ret
@@ -221,7 +190,7 @@ export class BoxOffice {
   // reset frees every seat and returns itself, to be echoed.  Any other record returns null.
   control(payload: Uint8Array): Uint8Array | null {
     let ret: Uint8Array | null = null
-    if (TypeOf(payload) === ams.ams_Msgtype.SampTixResetMsg) {
+    if (ResetOf(payload)) {
       if (this.#skipReset > 0) {
         this.#skipReset--
       } else {

@@ -18,11 +18,11 @@
 
 // The box office as the page knows it, and the page as one of its buyers.
 //
-// A buyer asks for a seat by writing an ams.SampTixReqMsg to /public/tix/req:
+// A buyer asks for a seat by writing a request (tixmsg.ts) to /public/tix/req:
 // a seat number, or 0 for the best free seat, the buyer's name and a nonce.
 // The box office (office/) reads the requests in the order the stream holds them and sells
 // each seat to the first request that names it free.  It writes one
-// ams.SampTixReplyMsg per request to /public/tix/reply: the seat sold, or
+// reply per request to /public/tix/reply: the seat sold, or
 // ok:N with seat 0 when the seat is taken or the hall is sold out.
 //
 // The page reads every reply from the first and follows the tail, so it draws
@@ -37,7 +37,7 @@
 // listener on the Client and in its calls, and each listener notifies the view
 // through onChange.
 import * as x2 from '../vendor/x2sdk/gen/x2_gen'
-import * as ams from '../vendor/x2sdk/gen/ams_gen'
+import { ReplyOf, ReqRecord, ResetOf } from './tixmsg'
 import { Client, MessagesOf, TAIL, type ClientEvent, type Refusal } from '../vendor/x2sdk/lib_x2cli/client'
 import { readStream, type StreamRead } from '../vendor/x2sdk/lib_x2cli/reader'
 import { openWriter, ReopenedError, type Writer } from '../vendor/x2sdk/lib_x2cli/writer'
@@ -81,9 +81,7 @@ export function SameOriginGw(): string {
 
 // The record frame of the request of CLIENT with NONCE for SEAT.
 function RequestRecord(seat: number, client: string, nonce: bigint): Uint8Array {
-  const buf = new Uint8Array(64 + 3 * client.length)
-  const msg = new ams.SampTixReqMsg(nonce, seat, client)
-  return buf.subarray(0, ams.SampTixReqMsg_Encode(new DataView(buf.buffer), 0, msg))
+  return ReqRecord({ nonce, seat, client })
 }
 
 export class Service {
@@ -248,17 +246,15 @@ export class Service {
   // highlights its seat: the past draws the hall without a burst of flashes.
   #take(payload: Uint8Array, pos: bigint, now: number) {
     const live = pos >= this.#liveFrom
-    const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
-    const type = payload.length >= 8 ? view.getUint32(0, true) : 0
-    if (type === ams.ams_Msgtype.SampTixResetMsg) {
+    const msg = ReplyOf(payload)
+    if (ResetOf(payload)) {
       this.owner = new Map()
       this.nreply = 0
       this.nrefused = 0
       this.ndouble = 0
       this.results = []
       this.flashes = []
-    } else if (type === ams.ams_Msgtype.SampTixReplyMsg) {
-      const msg = ams.SampTixReplyMsg_Decode(view, 0)
+    } else if (msg) {
       this.nreply++
       if (msg.ok && this.owner.has(msg.seat)) {
         this.ndouble++
