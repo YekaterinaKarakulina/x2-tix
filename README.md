@@ -45,17 +45,19 @@ token.
 | Path                 | What it holds                                                      |
 |----------------------|--------------------------------------------------------------------|
 | `src/`               | the hall page, `operator.ts` (demo, console), `tixmsg.ts` messages |
-| `vendor/x2sdk/`      | the X2 TypeScript client, SDK 0.2.1                                |
+| `vendor/x2sdk/`      | the X2 TypeScript client; `VERSION` pins its image and protocol    |
+| `src/x2.ts`          | the app's one door to the SDK: no other file imports `vendor/`     |
 | `office/`            | the box office: `hall.ts` decides and recovers, `main.ts` runs it  |
 | `scripts/setup.sh`   | prepares a server from a fresh Ubuntu: X2, Caddy, streams, units   |
 | `scripts/deploy.sh`  | checks, builds and publishes the page and the box office           |
-| `deploy/`            | the units `x2` and `x2-tix`, their scripts, Caddyfile, `tix`       |
+| `scripts/sdk-update.sh` | moves the app to another SDK image: vendor, pin, protocol       |
+| `scripts/itest.sh`   | plays the whole sale on a separate X2 of an image: the upgrade gate |
+| `deploy/`            | units `x2`, `x2-tix`, their scripts, `tix-init.sh`, Caddyfile, `tix` |
 | `scripts/shot.mjs`   | screenshots the live page in headless Chrome once it connects      |
 | `docs/`              | the screenshots this README shows                                  |
 
-- `vendor/x2sdk/` is a copy of `ts/lib_x2cli` and `ts/gen` of the x2sdk 0.2.1 image,
-  the version the server runs.  The SDK has no npm package yet; replace the copy when
-  the server moves to a new SDK.
+- `vendor/x2sdk/` holds the files of the image's `ts/lib_x2cli` and `ts/gen` that `src/x2.ts`
+  imports, and the files they import; the SDK has no npm package yet.
 - `src/tixmsg.ts` holds the app's messages (request, reply, reset), which the SDK no longer
   carries.  Their wire layout is that of 0.2.1's `ams.SampTix*`, so the streams' records
   read the same; `office/hall.test.ts` checks the bytes.
@@ -78,6 +80,29 @@ after every prefix of the replies.
 - At start the box office reads the request stream from its first record, a read that grows
   with every sale; a checkpoint of the read positions would bound it.
 
+### Upgrading the SDK
+
+The SDK is an alpha, and a release number promises nothing.  What holds across releases is the
+protocol: a gateway serves clients of its own protocol major, so a client keeps working until
+the major changes, and a gateway refuses a client of another major (the box office then says
+so and names `scripts/sdk-update.sh`).  The app guards an upgrade so:
+
+1. `scripts/sdk-update.sh ghcr.io/algox2/x2sdk:<version>` pins the image by digest, reads its
+   protocol, replaces `vendor/x2sdk` and writes `vendor/x2sdk/VERSION`, then typechecks and
+   runs the unit tests.  Only `src/x2.ts` imports the SDK, so an API that moved changes it alone.
+2. `scripts/itest.sh` starts an X2 of the new image beside the live one, and plays the whole
+   sale against it with this checkout's box office: rush, crash, queue, restart, 1000 sold,
+   none twice.
+3. Then commit, `scripts/setup.sh` (it runs the image `VERSION` pins) and `scripts/deploy.sh`.
+
+- The app's messages are its own (`src/tixmsg.ts`), so the SDK dropping or changing its
+  message types leaves the streams' records readable.
+- The X2 server promises nothing about reading an instance an older server wrote; a server of
+  a new image may start from an empty instance.
+- The server pulls from ghcr.io with the login in `/root/.config/containers/auth.json`
+  (`podman login --authfile /root/.config/containers/auth.json ghcr.io`); podman's default
+  file lives in `/run`, which a reboot empties.
+
 ### The server
 
 One Hetzner CPX32 (4 vCPU, 8 GB, Ubuntu 24.04) runs `ghcr.io/algox2/x2sdk:0.2.1` in
@@ -92,7 +117,8 @@ A new server, from a fresh Ubuntu 24.04 with 8 GB:
 
 1. Let its firewall admit TCP 22, 80 and 443, and add your ssh key for root.
 2. Log podman in to ghcr.io on it: `ssh root@<ip>`, `apt-get install -y podman`, then
-   `podman login ghcr.io -u <GitHub user>` with a classic token that holds `read:packages`.
+   `podman login --authfile /root/.config/containers/auth.json ghcr.io -u <GitHub user>` with a
+   classic token that holds `read:packages`.
 3. `X2HOST=root@<ip> scripts/setup.sh`, then `X2HOST=root@<ip> scripts/deploy.sh`.  The
    page is then at `https://tix.<ip with dashes>.sslip.io`; X2DOMAIN names another domain.
 
@@ -103,6 +129,7 @@ pnpm install
 pnpm dev                     # http://127.0.0.1:5194, relays to the demo server
 TIX_GW=http://127.0.0.1:3000 pnpm dev   # relays to a local X2 instead
 pnpm test                    # the box office's decisions and recovery
+scripts/itest.sh             # the whole sale on a separate X2 of the pinned image
 scripts/setup.sh             # prepare a server; a second run changes nothing
 scripts/deploy.sh            # check, build and publish the page and the box office
 node scripts/shot.mjs https://tix.2-29-187-39.sslip.io/ docs/hall-desktop.png 1440 900

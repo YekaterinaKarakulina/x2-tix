@@ -14,8 +14,10 @@
 // 10. Check that each message encodes to the bytes x2sdk 0.2.1 wrote for it, and decodes back.
 // 11. Check that a crash is echoed once and frees no seat, and that a restart after each prefix
 //     of the replies passes over the crash it echoed and writes the same replies.
+// 12. Check that no file of the app but src/x2.ts imports vendor/x2sdk.
 
 import { test } from 'node:test'
+import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { BoxOffice, Count, Replay } from './hall'
 import { CrashOf, CrashRecord, ReplyOf, ReplyRecord, ReqOf, ReqRecord, ResetOf, ResetRecord } from '../src/tixmsg'
@@ -169,4 +171,16 @@ test('11. a crash is echoed once, frees no seat, and a restart passes over it', 
     const resumed = Run(new BoxOffice(Replay(written, 4)), inputs)
     assert.deepEqual(Text([...written, ...resumed]), Text(whole), `restart after ${k} replies`)
   }
+})
+
+test('12. no file of the app but src/x2.ts imports vendor/x2sdk', () => {
+  const offenders: string[] = []
+  for (const dir of ['src', 'office']) {
+    for (const f of readdirSync(dir)) {
+      if (/\.ts$/.test(f) && `${dir}/${f}` !== 'src/x2.ts' && /from ['"][^'"]*vendor\/x2sdk/.test(readFileSync(`${dir}/${f}`, 'utf-8'))) {
+        offenders.push(`${dir}/${f}`)
+      }
+    }
+  }
+  assert.deepEqual(offenders, [])
 })

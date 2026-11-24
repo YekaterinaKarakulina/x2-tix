@@ -18,9 +18,7 @@
 // recovers from the reply stream, so a failure at any point sells no seat twice.
 
 import { readFileSync } from 'node:fs'
-import { Client, TAIL, type ClientEvent } from '../vendor/x2sdk/lib_x2cli/client'
-import { Reader } from '../vendor/x2sdk/lib_x2cli/reader'
-import { openWriter, type Writer } from '../vendor/x2sdk/lib_x2cli/writer'
+import { Client, EndText, openWriter, Reader, TAIL, type ClientEvent, type Writer } from '../src/x2'
 import { BoxOffice, Count, NSEAT, Replay } from './hall'
 import { CrashOf, CrashRecord, ReqRecord, ResetRecord } from '../src/tixmsg'
 
@@ -79,7 +77,7 @@ function Connect(): Promise<Client> {
       } else if (ev.kind === 'disconnected') {
         Fail(`lost the connection to ${gw}`)
       } else if (ev.kind === 'ended') {
-        Fail(`the client ended, reason ${ev.reason}${in_ ? '' : ` before it signed in to ${gw}`}`)
+        Fail(`${EndText(ev.reason, ev.error)}${in_ ? '' : `, before it signed in to ${gw}`}`)
       }
     })
     client.start()

@@ -13,19 +13,26 @@
 # scripts/deploy.sh then puts the page and the box office on the server.
 #
 # Before the first run: the server's firewall admits TCP 22, 80 and 443, and podman on the
-# server is logged in to ghcr.io (ssh root@<ip>, then podman login ghcr.io -u <GitHub user>,
+# server is logged in to ghcr.io (ssh root@<ip>, then podman login --authfile
+# /root/.config/containers/auth.json ghcr.io -u <GitHub user>; the default file lives in /run, which
+# a reboot empties),
 # with a classic token that holds read:packages).
 #
 #   X2HOST       the server (root@2.29.187.39)
 #   X2DOMAIN     the console's host name (the server's IP with dashes, .sslip.io)
-#   X2SDK_IMAGE  the image (ghcr.io/algox2/x2sdk:0.2.1), the SDK version vendor/x2sdk copies
+#   X2SDK_IMAGE  the image (the pinned line of vendor/x2sdk/VERSION, which scripts/sdk-update.sh
+#                writes: the SDK version vendor/x2sdk copies)
 
 set -euo pipefail
 host="${X2HOST:-root@2.29.187.39}"
-image="${X2SDK_IMAGE:-ghcr.io/algox2/x2sdk:0.2.1}"
 ip="${host#*@}"
 domain="${X2DOMAIN:-${ip//./-}.sslip.io}"
 cd "$(dirname "$0")/.."
+image="${X2SDK_IMAGE:-$(awk '$1 == "pinned" {print $2}' vendor/x2sdk/VERSION)}"
+if [ -z "$image" ]; then
+    echo "setup.sh: vendor/x2sdk/VERSION names no pinned image; run scripts/sdk-update.sh" >&2
+    exit 1
+fi
 if [ $# -gt 0 ]; then
     echo "setup.sh: takes no arguments; tix reset on the server opens a new sale" >&2
     exit 1
@@ -46,7 +53,7 @@ if [ ${#need[@]} -gt 0 ]; then
 fi
 if ! podman image exists "$image"; then
     if ! podman pull -q "$image" >/dev/null; then
-        echo "setup: cannot pull $image; log in on the server first: podman login ghcr.io -u <GitHub user>, with a classic token that holds read:packages" >&2
+        echo "setup: cannot pull $image; log in on the server first: podman login --authfile /root/.config/containers/auth.json ghcr.io -u <GitHub user>, with a classic token that holds read:packages" >&2
         exit 1
     fi
     echo "setup: pulled $image"
@@ -97,46 +104,9 @@ if ! ssh "$host" cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - "${TMPDIR:-/tmp
 fi
 rm -f "${TMPDIR:-/tmp}/x2-tix.Caddyfile.$$"
 
-# 5: the streams, the user tix, the box office's unit
-ssh "$host" podman exec -i x2 bash -s <<'EOF'
-set -euo pipefail
-cd /x2sdk
-printf '%s\n' \
-    'path /public/tix -create -t:dir -p' \
-    'path /public/tix/req /public/tix/ctl -create -p -parent:/sys/txn/part-1' \
-    'path /public/tix/reply -create -p' \
-    'acl /public/tix/ctl -addperm:all:-w' \
-    'acl /public/tix/reply -addperm:all:-w' | x2cli -r >/dev/null
-echo "setup: streams and ACLs under /public/tix"
-if echo 'userproc tix -ssim' | x2cli -r | grep -q -E '^x2rest.Userproc .* name:tix( |$)'; then
-    echo 'userproc tix -del' | x2cli -r >/dev/null
-    echo "setup: retired the userproc tix (samp_tix)"
-fi
-EOF
-ssh "$host" bash -s "$domain" <<'EOF'
-set -euo pipefail
-echo "$1" > /etc/x2-tix/domain
-# Create X2 user USER once and keep its first token in FILE (mode 600); the token is never printed.
-token() {
-    local user="$1" file="$2"
-    if [ -s "$file" ]; then
-        echo "setup: the X2 user $user has its token"
-        return
-    fi
-    out=$(podman exec x2 bash -c "echo 'user $user -create -enable:Y' | x2cli -r")
-    tok=$(awk 'NR==2 && $1 ~ /^x2txn/ {print $2}' <<<"$out")
-    if ! grep -q -E '^[^.[:space:]]+\.[^[:space:]]+$' <<<"$tok"; then
-        echo "setup: user $user -create printed no token; does the user exist without $file?" >&2
-        exit 1
-    fi
-    (umask 077; printf '%s\n' "$tok" > "$file")
-    echo "setup: created the X2 user $user and its token"
-}
-# tix: the box office, which writes replies and resets; ops: the operator's page, resets alone
-token tix /etc/x2-tix/token
-token ops /etc/x2-tix/ops.token
-podman exec x2 bash -c "printf '%s\n' 'acl /public/tix/reply -addperm:tix:+w' 'acl /public/tix/ctl -addperm:tix:+w' 'acl /public/tix/ctl -addperm:ops:+w' | x2cli -r >/dev/null"
-EOF
+# 5: the streams, the users tix and ops (deploy/tix-init.sh), the box office's unit
+scp -q deploy/tix-init.sh "$host:/opt/x2-tix/tix-init.sh"
+ssh "$host" "echo '$domain' > /etc/x2-tix/domain && bash /opt/x2-tix/tix-init.sh x2 /etc/x2-tix"
 scp -q deploy/x2-tix.service "$host:/etc/systemd/system/x2-tix.service"
 scp -q deploy/tix "$host:/usr/local/bin/tix"
 ssh "$host" 'chmod +x /usr/local/bin/tix && systemctl daemon-reload && systemctl enable x2-tix 2>/dev/null'

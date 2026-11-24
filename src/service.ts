@@ -36,11 +36,8 @@
 // The page runs on the JavaScript event loop.  Its fields change only in its
 // listener on the Client and in its calls, and each listener notifies the view
 // through onChange.
-import * as x2 from '../vendor/x2sdk/gen/x2_gen'
 import { CrashOf, CrashRecord, ReplyOf, ReqRecord, ResetOf, ResetRecord, type ReplyMsg } from './tixmsg'
-import { Client, MessagesOf, TAIL, type ClientEvent, type Refusal } from '../vendor/x2sdk/lib_x2cli/client'
-import { readStream, type StreamRead } from '../vendor/x2sdk/lib_x2cli/reader'
-import { openWriter, ReopenedError, type Writer } from '../vendor/x2sdk/lib_x2cli/writer'
+import { Client, EndText, FetchFlags, MessagesOf, openWriter, readStream, ReopenedError, TAIL, type ClientEvent, type Refusal, type StreamRead, type Writer } from './x2'
 
 export const REQ_PATH = '/public/tix/req'
 export const REPLY_PATH = '/public/tix/reply'
@@ -242,7 +239,7 @@ export class Service {
       this.status = 'offline'
       this.#notify()
     } else if (ev.kind === 'ended') {
-      this.#fail(`the client ended, reason ${ev.reason}`)
+      this.#fail(EndText(ev.reason, ev.error))
     }
   }
 
@@ -284,7 +281,7 @@ export class Service {
         this.#liveFrom = o.eof
         return [o.beg, TAIL]
       },
-      new x2.FetchFlags(),
+      new FetchFlags(),
       (ref: Refusal) => this.#fail(`the client refused the read, why ${ref.why}`),
     )
     if (this.status !== 'failed') {

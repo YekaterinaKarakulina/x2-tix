@@ -1,0 +1,4 @@
+# The X2 SDK this app vendors and the server runs; scripts/sdk-update.sh writes this file.
+image ghcr.io/algox2/x2sdk:0.2.1
+pinned ghcr.io/algox2/x2sdk@sha256:5f4aa4141fb44176437008819ae7ab8beadddc68bc126977315800287199404b
+protocol 1.2
