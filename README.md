@@ -20,11 +20,23 @@ the counters show 601 seats sold and none sold twice:
 
 <img src="docs/hall-mobile.png" width="260" alt="The hall on a phone; a seat another fan bought shows in green">
 
+### Operator mode
+
+The operator opens the hall at the link `ssh root@2.29.187.39 tix oplink` prints,
+`https://tix.<domain>/#op=<token>`.  The page signs in as the X2 user `ops`, which may
+write resets and nothing a viewer may not, keeps the token in the tab and removes it from
+the address bar.  Beside the hall it shows the demo, whose Play resets the hall, sends 600
+robots for the best free seat from the page and counts the sale, and a console with each
+step's command and every reply the box office writes.  Viewers on the plain link watch the
+same hall and may buy seats meanwhile; Leave operator mode forgets the token.
+
+![The operator's page after Play: the demo's steps done, the console's replies and count](docs/operator.png)
+
 ### Layout
 
 | Path                 | What it holds                                                      |
 |----------------------|--------------------------------------------------------------------|
-| `src/`               | the hall page, and `tixmsg.ts`, the app's messages                 |
+| `src/`               | the hall page, `operator.ts` (demo, console), `tixmsg.ts` messages |
 | `vendor/x2sdk/`      | the X2 TypeScript client, SDK 0.2.1                                |
 | `office/`            | the box office: `hall.ts` decides and recovers, `main.ts` runs it  |
 | `scripts/setup.sh`   | prepares a server from a fresh Ubuntu: X2, Caddy, streams, units   |
@@ -86,6 +98,7 @@ pnpm test                    # the box office's decisions and recovery
 scripts/setup.sh             # prepare a server; a second run changes nothing
 scripts/deploy.sh            # check, build and publish the page and the box office
 node scripts/shot.mjs https://tix.2-29-187-39.sslip.io/ docs/hall-desktop.png 1440 900
+SHOT_URL=$(ssh root@2.29.187.39 tix oplink) node scripts/shot.mjs env:SHOT_URL docs/operator.png 1600 950 3000 sel:.ops-btn.play 17000
 ```
 
 On the server, `tix` runs the operator's commands:
@@ -95,6 +108,7 @@ ssh root@2.29.187.39 tix reset                   # open a new sale: every seat g
 ssh root@2.29.187.39 tix sim -nmsg:600 -rate:60  # 600 robots for the best free seat
 ssh root@2.29.187.39 tix count                   # seats sold since the reset, and sold twice
 ssh root@2.29.187.39 tix log                     # follow the box office
+ssh root@2.29.187.39 tix oplink                  # the operator's link (holds the ops token)
 ```
 
 ### License

@@ -37,13 +37,14 @@
 // listener on the Client and in its calls, and each listener notifies the view
 // through onChange.
 import * as x2 from '../vendor/x2sdk/gen/x2_gen'
-import { ReplyOf, ReqRecord, ResetOf } from './tixmsg'
+import { ReplyOf, ReqRecord, ResetOf, ResetRecord, type ReplyMsg } from './tixmsg'
 import { Client, MessagesOf, TAIL, type ClientEvent, type Refusal } from '../vendor/x2sdk/lib_x2cli/client'
 import { readStream, type StreamRead } from '../vendor/x2sdk/lib_x2cli/reader'
 import { openWriter, ReopenedError, type Writer } from '../vendor/x2sdk/lib_x2cli/writer'
 
 export const REQ_PATH = '/public/tix/req'
 export const REPLY_PATH = '/public/tix/reply'
+export const CTL_PATH = '/public/tix/ctl'
 // how long the page waits after a refused open before it asks again
 const RETRY_MS = 3000
 // how long a request waits for its reply before the page says the box office is down
@@ -103,11 +104,59 @@ export class Service {
   #liveFrom = TAIL // the reply stream's eof when the read opened; below it is the past
   #nonce = BigInt(Date.now()) * 1000n
   #listeners: Array<() => void> = []
+  #replyListeners: Array<(msg: ReplyMsg | null, pos: bigint, live: boolean) => void> = []
+  // operator mode: the page signs in with an operator's token and may write resets
+  readonly operator: boolean
+  ctlReady = false // the control stream is open for writing
+  ctlWhy = '' // why the control stream did not open, for the operator to read
+  #ctl: Writer | null = null
 
-  // The page's view of the box office, on a Client that dials the gateway GW.
-  constructor(gw: string = SameOriginGw()) {
-    this.client = new Client({ gw, hb: true })
+  // The page's view of the box office, on a Client that dials the gateway GW.  With TOKEN the
+  // page signs in as the operator that token names, and opens the control stream as well.
+  constructor(gw: string = SameOriginGw(), token = '') {
+    this.operator = token !== ''
+    this.client = new Client({ gw, hb: true, ...(token ? { token } : {}) })
     this.client.on((ev) => this.#event(ev))
+  }
+
+  // Call FN with each record of the replies as the page reads it: the reply, or null for a
+  // reset, its position, and whether it arrived live.  Returns the call that stops it.
+  onReply(fn: (msg: ReplyMsg | null, pos: bigint, live: boolean) => void): () => void {
+    this.#replyListeners = [...this.#replyListeners, fn]
+    return () => {
+      this.#replyListeners = this.#replyListeners.filter((l) => l !== fn)
+    }
+  }
+
+  // Open a new sale: write a reset to the control stream, which the box office frees every seat
+  // on and echoes among the replies.  Rejects when the page is no operator's or the stream
+  // did not open for writing.
+  async reset(): Promise<bigint> {
+    if (!this.#ctl) {
+      throw new Error(this.ctlWhy || 'the control stream is not open for writing')
+    }
+    const nonce = this.#nonce++
+    await this.#ctl.publish([ResetRecord({ nonce, client: 'ops' })])
+    return nonce
+  }
+
+  // Send N robots for the best free seat, RATE a second, named CLIENT followed by their number;
+  // each request goes on the request stream as a fan's does.  Calls SENT after each one, and
+  // stops early when SIGNAL aborts.  Settles with the number sent.
+  async robots(n: number, rate: number, client: string, sent: (i: number) => void, signal: AbortSignal): Promise<number> {
+    let ret = 0
+    const start = Date.now()
+    while (ret < n && !signal.aborted && this.#writer) {
+      const nonce = BigInt(ret + 1)
+      await this.#writer.publish([ReqRecord({ nonce, seat: 0, client: `${client}${ret + 1}` })])
+      ret++
+      sent(ret)
+      const due = start + (ret * 1000) / rate - Date.now()
+      if (due > 0) {
+        await new Promise((r) => setTimeout(r, due))
+      }
+    }
+    return ret
   }
 
   // Call FN after every change of the fields.  Returns the call that stops it.
@@ -229,6 +278,19 @@ export class Service {
       this.why = ''
       this.#notify()
     }
+    if (this.operator && !this.#ctl) {
+      openWriter(this.client, CTL_PATH, 'lane')
+        .then((w) => {
+          this.#ctl = w
+          this.ctlReady = true
+          this.ctlWhy = ''
+          this.#notify()
+        })
+        .catch((e) => {
+          this.ctlWhy = `the control stream did not open for writing: ${e instanceof Error ? e.message : e}`
+          this.#notify()
+        })
+    }
   }
 
   // Highlight SEAT as KIND at NOW, keeping only the newest MAX_FLASH, since a
@@ -247,6 +309,11 @@ export class Service {
   #take(payload: Uint8Array, pos: bigint, now: number) {
     const live = pos >= this.#liveFrom
     const msg = ReplyOf(payload)
+    if (msg || ResetOf(payload)) {
+      for (const fn of this.#replyListeners) {
+        fn(msg, pos, live)
+      }
+    }
     if (ResetOf(payload)) {
       this.owner = new Map()
       this.nreply = 0

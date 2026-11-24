@@ -7,8 +7,9 @@
 #      instance lives on the podman volume x2temp, on 127.0.0.1:3000 alone
 #   4. Caddy (deploy/Caddyfile) for https://X2DOMAIN (the console) and https://tix.X2DOMAIN
 #   5. the streams under /public/tix and their ACLs: anyone writes requests, only the X2 user
-#      tix writes replies and resets; the user tix, its token in /etc/x2-tix/token (mode 600,
-#      never printed); the box office's unit x2-tix and the operator command tix
+#      tix writes replies, and tix and ops write resets; the users tix (the box office) and ops
+#      (the operator's page), their tokens in /etc/x2-tix/token and ops.token (mode 600, never
+#      printed); the box office's unit x2-tix and the operator command tix
 # scripts/deploy.sh then puts the page and the box office on the server.
 #
 # Before the first run: the server's firewall admits TCP 22, 80 and 443, and podman on the
@@ -112,21 +113,29 @@ if echo 'userproc tix -ssim' | x2cli -r | grep -q -E '^x2rest.Userproc .* name:t
     echo "setup: retired the userproc tix (samp_tix)"
 fi
 EOF
-ssh "$host" bash -s <<'EOF'
+ssh "$host" bash -s "$domain" <<'EOF'
 set -euo pipefail
-if [ ! -s /etc/x2-tix/token ]; then
-    out=$(podman exec x2 bash -c "echo 'user tix -create -enable:Y' | x2cli -r")
+echo "$1" > /etc/x2-tix/domain
+# Create X2 user USER once and keep its first token in FILE (mode 600); the token is never printed.
+token() {
+    local user="$1" file="$2"
+    if [ -s "$file" ]; then
+        echo "setup: the X2 user $user has its token"
+        return
+    fi
+    out=$(podman exec x2 bash -c "echo 'user $user -create -enable:Y' | x2cli -r")
     tok=$(awk 'NR==2 && $1 ~ /^x2txn/ {print $2}' <<<"$out")
     if ! grep -q -E '^[^.[:space:]]+\.[^[:space:]]+$' <<<"$tok"; then
-        echo "setup: user tix -create printed no token; does the user exist without /etc/x2-tix/token?" >&2
+        echo "setup: user $user -create printed no token; does the user exist without $file?" >&2
         exit 1
     fi
-    (umask 077; printf '%s\n' "$tok" > /etc/x2-tix/token)
-    echo "setup: created the X2 user tix and its token"
-else
-    echo "setup: the X2 user tix has its token"
-fi
-podman exec x2 bash -c "printf '%s\n' 'acl /public/tix/reply -addperm:tix:+w' 'acl /public/tix/ctl -addperm:tix:+w' | x2cli -r >/dev/null"
+    (umask 077; printf '%s\n' "$tok" > "$file")
+    echo "setup: created the X2 user $user and its token"
+}
+# tix: the box office, which writes replies and resets; ops: the operator's page, resets alone
+token tix /etc/x2-tix/token
+token ops /etc/x2-tix/ops.token
+podman exec x2 bash -c "printf '%s\n' 'acl /public/tix/reply -addperm:tix:+w' 'acl /public/tix/ctl -addperm:tix:+w' 'acl /public/tix/ctl -addperm:ops:+w' | x2cli -r >/dev/null"
 EOF
 scp -q deploy/x2-tix.service "$host:/etc/systemd/system/x2-tix.service"
 scp -q deploy/tix "$host:/usr/local/bin/tix"

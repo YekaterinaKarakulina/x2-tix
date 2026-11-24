@@ -1,17 +1,20 @@
 // Screenshot the hall page in headless Chrome after it connects, over the DevTools protocol.
 //
-//   node scripts/shot.mjs <url> <out.png> <width> <height> [wait-ms] [click-x,click-y]
+//   node scripts/shot.mjs <url> <out.png> <width> <height> [wait-ms] [click] [after-ms]
 //
 // It waits until the page's status leaves "connecting", then wait-ms more (default 3000),
-// clicks at click-x,click-y when given, waits 2 s, and writes the PNG.  It exits 1 when
-// the page never connects within 30 s.
+// clicks when asked, waits after-ms (default 2000), and writes the PNG.  CLICK is x,y, or
+// sel:<css selector> to click that element.  A URL of env:<NAME> reads the URL from that
+// environment variable, so a link that holds a token stays off the command line.  It exits 1
+// when the page never connects within 30 s, or the selector matches no element.
 
 import { spawn } from 'node:child_process'
 import { writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-const [url, out, w, h, waitArg, clickArg] = process.argv.slice(2)
+const [urlArg, out, w, h, waitArg, clickArg, afterArg] = process.argv.slice(2)
+const url = urlArg?.startsWith('env:') ? process.env[urlArg.slice(4)] : urlArg
 if (!url || !out || !w || !h) {
   console.error('usage: node scripts/shot.mjs <url> <out.png> <width> <height> [wait-ms] [x,y]')
   process.exit(1)
@@ -59,12 +62,16 @@ if (!status || /^connecting/i.test(status)) {
   chrome.kill(); process.exit(1)
 }
 await sleep(Number(waitArg ?? 3000))
-if (clickArg) {
+if (clickArg?.startsWith('sel:')) {
+  const ok = await evaluate(`(() => { const e = document.querySelector(${JSON.stringify(clickArg.slice(4))}); if (!e) return false; e.click(); return true })()`)
+  if (!ok) { console.error(`shot: no element matches ${clickArg.slice(4)}`); chrome.kill(); process.exit(1) }
+  await sleep(Number(afterArg ?? 2000))
+} else if (clickArg) {
   const [x, y] = clickArg.split(',').map(Number)
   for (const type of ['mousePressed', 'mouseReleased']) {
     await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
   }
-  await sleep(2000)
+  await sleep(Number(afterArg ?? 2000))
 }
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.result.data, 'base64'))
