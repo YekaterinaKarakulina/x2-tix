@@ -3,6 +3,8 @@
 //   boxoffice serve                                   run the box office (hall.ts) until it fails
 //   boxoffice reset [-client:ops]                     open a new sale: write a reset to the control stream
 //   boxoffice sim [-nmsg:600] [-rate:60] [-client:bot]  send robots for the best free seat
+//   boxoffice count                                   count the sale since the last reset from the
+//                                                     replies; exit 1 when a seat sold twice
 //
 // X2GW names the gateway (ws://127.0.0.1:3000/.well-known/x2, the X2 console's relay on the
 // server).  The token comes from the file X2TOKEN_FILE names (/etc/x2-tix/token), and the box
@@ -17,7 +19,7 @@ import { readFileSync } from 'node:fs'
 import { Client, TAIL, type ClientEvent } from '../vendor/x2sdk/lib_x2cli/client'
 import { Reader } from '../vendor/x2sdk/lib_x2cli/reader'
 import { openWriter, type Writer } from '../vendor/x2sdk/lib_x2cli/writer'
-import { BoxOffice, NSEAT, Replay, ReqRecord, ResetRecord } from './hall'
+import { BoxOffice, Count, NSEAT, Replay, ReqRecord, ResetRecord } from './hall'
 
 const REQ = '/public/tix/req'
 const CTL = '/public/tix/ctl'
@@ -144,9 +146,9 @@ async function Send(name: string, records: Uint8Array[], rate: number) {
 
 async function Main(argv: string[]) {
   const [cmd, ...args] = argv
-  const known: Record<string, string[]> = { serve: [], reset: ['client'], sim: ['nmsg', 'rate', 'client'] }
+  const known: Record<string, string[]> = { serve: [], reset: ['client'], sim: ['nmsg', 'rate', 'client'], count: [] }
   if (!(cmd in known)) {
-    Fail(`usage: boxoffice serve | reset [-client:ops] | sim [-nmsg:600] [-rate:60] [-client:bot]`)
+    Fail(`usage: boxoffice serve | reset [-client:ops] | sim [-nmsg:600] [-rate:60] [-client:bot] | count`)
   }
   for (const a of args) {
     const name = /^-([a-z]+):/.exec(a)?.[1]
@@ -156,6 +158,11 @@ async function Main(argv: string[]) {
   }
   if (cmd === 'serve') {
     await Serve()
+  } else if (cmd === 'count') {
+    const client = await Connect()
+    const t = Count(await All(new Reader(client, REPLY, (o) => [o.beg, o.eof])))
+    console.log(`seats sold: ${t.nsold}  sold twice: ${t.ntwice}  refused: ${t.nrefused}  resets: ${t.nreset}`)
+    process.exit(t.ntwice > 0 ? 1 : 0)
   } else if (cmd === 'reset') {
     const client = Opt(args, 'client', 'ops')
     const nonce = BigInt(Date.now())

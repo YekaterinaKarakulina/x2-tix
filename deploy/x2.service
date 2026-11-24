@@ -1,0 +1,16 @@
+# X2 on the demo server, /etc/systemd/system/x2.service: a one-node X2 from the pinned x2sdk
+# image in podman (deploy/x2-run.sh).  Stopping it stops X2 cleanly (deploy/x2-entry.sh).
+[Unit]
+Description=X2, one node from the x2sdk image
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStopSec=90
+ExecStart=/opt/x2/x2-run.sh
+ExecStop=/usr/bin/podman stop -t 60 x2
+
+[Install]
+WantedBy=multi-user.target

@@ -10,11 +10,12 @@
 //    resumes with the same replies, and no seat sells twice.
 // 7. Check that a restart reading the control stream before the request stream keeps the hall.
 // 8. Check that a request stream that disagrees with the replies stops the start.
+// 9. Check that the count takes the sale since the last reset, and counts a seat sold twice.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as ams from '../vendor/x2sdk/gen/ams_gen'
-import { BoxOffice, Replay, ReqRecord, ResetRecord, TypeOf } from './hall'
+import { BoxOffice, Count, Replay, ReplyRecord, ReqRecord, ResetRecord, TypeOf } from './hall'
 
 type Input = { stream: 'req' | 'ctl'; rec: Uint8Array }
 const req = (nonce: number, seat: number, client: string): Input => ({ stream: 'req', rec: ReqRecord(BigInt(nonce), seat, client) })
@@ -127,4 +128,11 @@ test('8. a request stream that disagrees with the replies stops the start', () =
   const first = Run(fresh(4), [req(1, 0, 'a')])
   const office = new BoxOffice(Replay(first, 4))
   assert.throws(() => office.request(req(1, 0, 'zz').rec), /reply 0 answers nonce:1 want:0 client:a/)
+})
+
+test('9. the count takes the sale since the last reset, and counts a seat sold twice', () => {
+  const sale = Run(fresh(4), SALE)
+  assert.deepEqual(Count(sale), { nsold: 2, ntwice: 0, nrefused: 0, nreset: 2 })
+  const forged = [...sale, ReplyRecord(99n, 2, 2, 'x'), ReplyRecord(100n, 0, 0, 'y')]
+  assert.deepEqual(Count(forged), { nsold: 2, ntwice: 1, nrefused: 1, nreset: 2 })
 })

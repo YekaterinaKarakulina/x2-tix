@@ -27,9 +27,9 @@ the counters show 601 seats sold and none sold twice:
 | `src/`               | the hall page: the seat map, the X2 service, the view              |
 | `vendor/x2sdk/`      | the X2 TypeScript client and generated message types, SDK 0.2.1    |
 | `office/`            | the box office: `hall.ts` decides and recovers, `main.ts` runs it  |
-| `scripts/setup.sh`   | prepares the server: streams, ACLs, the X2 user tix, the unit      |
+| `scripts/setup.sh`   | prepares a server from a fresh Ubuntu: X2, Caddy, streams, units   |
 | `scripts/deploy.sh`  | checks, builds and publishes the page and the box office           |
-| `deploy/`            | Caddyfile, the systemd unit `x2-tix`, the operator command `tix`   |
+| `deploy/`            | the units `x2` and `x2-tix`, their scripts, Caddyfile, `tix`       |
 | `scripts/shot.mjs`   | screenshots the live page in headless Chrome once it connects      |
 | `docs/`              | the screenshots this README shows                                  |
 
@@ -58,12 +58,20 @@ after every prefix of the replies.
 ### The server
 
 One Hetzner CPX32 (4 vCPU, 8 GB, Ubuntu 24.04) runs `ghcr.io/algox2/x2sdk:0.2.1` in
-podman as the systemd service `x2`.  The podman volume `x2temp` holds the instance
-directory, and the container starts X2 with `x2sup -temp -reusefs`, so streams survive
-a restart and a reboot.  The box office runs in a `node:24-slim` container as the
-systemd service `x2-tix`.  X2 listens on `127.0.0.1:3000` alone;
-Caddy serves the console at https://2-29-187-39.sslip.io and the page at
-https://tix.2-29-187-39.sslip.io.
+podman as the systemd service `x2` (`deploy/x2.service`, `x2-run.sh`, `x2-entry.sh`).  The
+podman volume `x2temp` holds the instance directory, and the container starts X2 with
+`x2sup -temp -reusefs`, so streams survive a restart and a reboot.  The box office runs in
+a `node:24-slim` container as the systemd service `x2-tix`.  X2 listens on
+`127.0.0.1:3000` alone; Caddy serves the console at https://2-29-187-39.sslip.io and the
+page at https://tix.2-29-187-39.sslip.io.
+
+A new server, from a fresh Ubuntu 24.04 with 8 GB:
+
+1. Let its firewall admit TCP 22, 80 and 443, and add your ssh key for root.
+2. Log podman in to ghcr.io on it: `ssh root@<ip>`, `apt-get install -y podman`, then
+   `podman login ghcr.io -u <GitHub user>` with a classic token that holds `read:packages`.
+3. `X2HOST=root@<ip> scripts/setup.sh`, then `X2HOST=root@<ip> scripts/deploy.sh`.  The
+   page is then at `https://tix.<ip with dashes>.sslip.io`; X2DOMAIN names another domain.
 
 ### Run
 
@@ -72,7 +80,7 @@ pnpm install
 pnpm dev                     # http://127.0.0.1:5194, relays to the demo server
 TIX_GW=http://127.0.0.1:3000 pnpm dev   # relays to a local X2 instead
 pnpm test                    # the box office's decisions and recovery
-scripts/setup.sh             # prepare a server, once
+scripts/setup.sh             # prepare a server; a second run changes nothing
 scripts/deploy.sh            # check, build and publish the page and the box office
 node scripts/shot.mjs https://tix.2-29-187-39.sslip.io/ docs/hall-desktop.png 1440 900
 ```
@@ -82,6 +90,7 @@ On the server, `tix` runs the operator's commands:
 ```bash
 ssh root@2.29.187.39 tix reset                   # open a new sale: every seat goes back on sale
 ssh root@2.29.187.39 tix sim -nmsg:600 -rate:60  # 600 robots for the best free seat
+ssh root@2.29.187.39 tix count                   # seats sold since the reset, and sold twice
 ssh root@2.29.187.39 tix log                     # follow the box office
 ```
 

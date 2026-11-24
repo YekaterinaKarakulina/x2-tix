@@ -136,6 +136,39 @@ export function Replay(replies: Iterable<Uint8Array>, nseat = NSEAT): Log {
   return ret
 }
 
+// The count of a sale, as anyone may take it again from the reply stream.
+export interface Tally {
+  nsold: number // seats some reply sold since the last reset, each counted once
+  ntwice: number // of those, the seats more than one reply sold
+  nrefused: number // replies since the last reset that sold nothing
+  nreset: number // resets the stream echoes
+}
+
+// Count the sale the reply stream's records REPLIES record since their last reset.  Unlike
+// Replay, it goes on past a seat sold twice and counts it, since that is what it checks.
+export function Count(replies: Iterable<Uint8Array>): Tally {
+  let sold = new Map<number, number>()
+  const ret: Tally = { nsold: 0, ntwice: 0, nrefused: 0, nreset: 0 }
+  for (const payload of replies) {
+    const type = TypeOf(payload)
+    if (type === ams.ams_Msgtype.SampTixResetMsg) {
+      sold = new Map()
+      ret.nrefused = 0
+      ret.nreset++
+    } else if (type === ams.ams_Msgtype.SampTixReplyMsg) {
+      const msg = ams.SampTixReplyMsg_Decode(ViewOf(payload), 0)
+      if (msg.ok) {
+        sold.set(msg.seat, (sold.get(msg.seat) ?? 0) + 1)
+      } else {
+        ret.nrefused++
+      }
+    }
+  }
+  ret.nsold = sold.size
+  ret.ntwice = [...sold.values()].filter((n) => n > 1).length
+  return ret
+}
+
 // The box office: it takes each record of the request and control streams in the order it
 // reads them, and returns the record to write to the reply stream, or null.  Made from the Log
 // of the reply stream, it first passes over the inputs that the Log answered.
