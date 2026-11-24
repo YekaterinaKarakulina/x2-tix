@@ -1,7 +1,9 @@
 # The x2-tix box office, /etc/systemd/system/x2-tix.service.  It runs boxoffice serve in a
 # node container on the host's network, where X2's console relay listens on 127.0.0.1:3000.
 # The box office exits on any failure and recovers from the reply stream when systemd starts
-# it again, so Restart=always is its crash handling.
+# it again, so Restart=always is its crash handling.  --init runs node under a small init, since
+# the kernel keeps a pid namespace's first process from a signal it has no handler for, its own
+# SIGKILL among them: a crash the operator asks for (boxoffice crash) would not kill it.
 [Unit]
 Description=x2-tix box office
 Wants=x2.service
@@ -11,7 +13,7 @@ After=x2.service
 Restart=always
 RestartSec=3
 ExecStartPre=-/usr/bin/podman rm -f x2-tix
-ExecStart=/usr/bin/podman run --rm --name x2-tix --log-driver=none --network host -v /opt/x2-tix/boxoffice.mjs:/app/boxoffice.mjs:ro -v /etc/x2-tix/token:/run/x2-tix/token:ro -e X2TOKEN_FILE=/run/x2-tix/token docker.io/library/node:24-slim node /app/boxoffice.mjs serve
+ExecStart=/usr/bin/podman run --rm --init --name x2-tix --log-driver=none --network host -v /opt/x2-tix/boxoffice.mjs:/app/boxoffice.mjs:ro -v /etc/x2-tix/token:/run/x2-tix/token:ro -e X2TOKEN_FILE=/run/x2-tix/token docker.io/library/node:24-slim node /app/boxoffice.mjs serve
 ExecStop=/usr/bin/podman stop -t 5 x2-tix
 
 [Install]

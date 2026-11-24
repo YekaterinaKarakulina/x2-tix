@@ -519,3 +519,8 @@ body.op .app {
     height: 40vh;
   }
 }
+
+.ops-line.crash {
+  color: var(--clash);
+  font-weight: 700;
+}

@@ -24,13 +24,21 @@ the counters show 601 seats sold and none sold twice:
 
 The operator opens the hall at the link `ssh root@2.29.187.39 tix oplink` prints,
 `https://tix.<domain>/#op=<token>`.  The page signs in as the X2 user `ops`, which may
-write resets and nothing a viewer may not, keeps the token in the tab and removes it from
-the address bar.  Beside the hall it shows the demo, whose Play resets the hall, sends 600
-robots for the best free seat from the page and counts the sale, and a console with each
-step's command and every reply the box office writes.  Viewers on the plain link watch the
-same hall and may buy seats meanwhile; Leave operator mode forgets the token.
+write resets and crashes to the control stream and nothing else a viewer may not, keeps the
+token in the tab and removes it from the address bar.  Beside the hall it shows the demo and
+a console with each step's command and every reply the box office writes.  Play runs six
+steps: reset the hall; 600 robots rush for the best free seat; crash the box office; 600
+more robots ask while it is down; systemd restarts it, it recovers from its replies and
+answers the waiting requests; count the sale: 1000 seats sold, none twice.  Viewers on the
+plain link watch the same hall and may buy seats meanwhile; Leave operator mode forgets the
+token.
 
-![The operator's page after Play: the demo's steps done, the console's replies and count](docs/operator.png)
+- A crash is a record on the control stream.  The box office echoes it among the replies,
+  waits until the stream holds the echo, and kills itself with SIGKILL; the restart reads
+  the echo and passes over that crash.  The demo checks that no reply comes after the
+  crash, so a box office that did not go down fails the step.
+
+![The operator's page after Play: six steps done, the hall sold out, none twice](docs/operator.png)
 
 ### Layout
 
@@ -98,7 +106,7 @@ pnpm test                    # the box office's decisions and recovery
 scripts/setup.sh             # prepare a server; a second run changes nothing
 scripts/deploy.sh            # check, build and publish the page and the box office
 node scripts/shot.mjs https://tix.2-29-187-39.sslip.io/ docs/hall-desktop.png 1440 900
-SHOT_URL=$(ssh root@2.29.187.39 tix oplink) node scripts/shot.mjs env:SHOT_URL docs/operator.png 1600 950 3000 sel:.ops-btn.play 17000
+SHOT_URL=$(ssh root@2.29.187.39 tix oplink) node scripts/shot.mjs env:SHOT_URL docs/operator.png 1600 950 3000 sel:.ops-btn.play 45000
 ```
 
 On the server, `tix` runs the operator's commands:
@@ -109,6 +117,7 @@ ssh root@2.29.187.39 tix sim -nmsg:600 -rate:60  # 600 robots for the best free 
 ssh root@2.29.187.39 tix count                   # seats sold since the reset, and sold twice
 ssh root@2.29.187.39 tix log                     # follow the box office
 ssh root@2.29.187.39 tix oplink                  # the operator's link (holds the ops token)
+ssh root@2.29.187.39 tix crash                   # crash the box office; systemd restarts it
 ```
 
 ### License

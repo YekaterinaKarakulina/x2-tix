@@ -16,7 +16,7 @@
 // start decides that input again from the hall the replies record.  Each seat thus sells once
 // across any number of restarts.
 
-import { ReplyOf, ReplyRecord, ReqOf, ResetOf } from '../src/tixmsg'
+import { CrashOf, ReplyOf, ReplyRecord, ReqOf, ResetOf } from '../src/tixmsg'
 
 export const NSEAT = 1000
 
@@ -78,24 +78,28 @@ export interface Answered {
 }
 
 // What the reply stream records: the hall its replies leave, the requests it answered in
-// order, and how many resets it echoes.
+// order, and how many resets and crashes it echoes.
 export interface Log {
   hall: Hall
   answered: Answered[]
   nreset: number
+  ncrash: number
 }
 
 // Read the reply stream's records REPLIES in order into the hall they leave.  A reset frees
 // every seat; a reply with ok:Y sells its seat.  Any other record, such as a time marker, is
 // passed over.  Throws when a reply sells a seat that is not free: the stream then records a
-// seat sold twice, and the box office refuses to go on from it.
+// seat sold twice, and the box office refuses to go on from it.  A crash's echo changes no
+// seat: it records that the crash it names was carried out.
 export function Replay(replies: Iterable<Uint8Array>, nseat = NSEAT): Log {
-  const ret: Log = { hall: new Hall(nseat), answered: [], nreset: 0 }
+  const ret: Log = { hall: new Hall(nseat), answered: [], nreset: 0, ncrash: 0 }
   for (const payload of replies) {
     const msg = ReplyOf(payload)
     if (ResetOf(payload)) {
       ret.hall.reset()
       ret.nreset++
+    } else if (CrashOf(payload)) {
+      ret.ncrash++
     } else if (msg) {
       if (msg.ok) {
         ret.hall.sell(msg.seat, msg.client)
@@ -146,16 +150,18 @@ export class BoxOffice {
   #answered: Answered[]
   #next = 0 // the first entry of #answered no request read so far matched
   #skipReset: number // the resets of the control stream the Log echoes and no read reached yet
+  #skipCrash: number // the crashes of the control stream the Log echoes and no read reached yet
 
   constructor(log: Log) {
     this.hall = log.hall
     this.#answered = log.answered
     this.#skipReset = log.nreset
+    this.#skipCrash = log.ncrash
   }
 
   // Whether every input the Log answered was read again.
   get caughtUp(): boolean {
-    return this.#next === this.#answered.length && this.#skipReset === 0
+    return this.#next === this.#answered.length && this.#skipReset === 0 && this.#skipCrash === 0
   }
 
   // Take record PAYLOAD of the request stream.  A request the Log answered returns null after
@@ -186,8 +192,10 @@ export class BoxOffice {
     return ret
   }
 
-  // Take record PAYLOAD of the control stream.  A reset the Log echoes returns null; any other
-  // reset frees every seat and returns itself, to be echoed.  Any other record returns null.
+  // Take record PAYLOAD of the control stream.  A reset or a crash the Log echoes returns
+  // null.  Any other reset frees every seat and returns itself, to be echoed; any other crash
+  // returns itself, which the caller echoes and then dies on (main.ts), so that the restart
+  // reads the echo and passes over the crash.  Any other record returns null.
   control(payload: Uint8Array): Uint8Array | null {
     let ret: Uint8Array | null = null
     if (ResetOf(payload)) {
@@ -195,6 +203,12 @@ export class BoxOffice {
         this.#skipReset--
       } else {
         this.hall.reset()
+        ret = payload.slice()
+      }
+    } else if (CrashOf(payload)) {
+      if (this.#skipCrash > 0) {
+        this.#skipCrash--
+      } else {
         ret = payload.slice()
       }
     }

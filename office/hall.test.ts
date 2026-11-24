@@ -12,11 +12,13 @@
 // 8. Check that a request stream that disagrees with the replies stops the start.
 // 9. Check that the count takes the sale since the last reset, and counts a seat sold twice.
 // 10. Check that each message encodes to the bytes x2sdk 0.2.1 wrote for it, and decodes back.
+// 11. Check that a crash is echoed once and frees no seat, and that a restart after each prefix
+//     of the replies passes over the crash it echoed and writes the same replies.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { BoxOffice, Count, Replay } from './hall'
-import { ReplyOf, ReplyRecord, ReqOf, ReqRecord, ResetOf, ResetRecord } from '../src/tixmsg'
+import { CrashOf, CrashRecord, ReplyOf, ReplyRecord, ReqOf, ReqRecord, ResetOf, ResetRecord } from '../src/tixmsg'
 
 type Input = { stream: 'req' | 'ctl'; rec: Uint8Array }
 const req = (nonce: number, seat: number, client: string): Input => ({ stream: 'req', rec: ReqRecord({ nonce: BigInt(nonce), seat, client }) })
@@ -39,7 +41,7 @@ function Text(out: Uint8Array[]): string[] {
   return out.map((p) => {
     const m = ReplyOf(p)
     if (!m) {
-      return ResetOf(p) ? 'RESET' : 'OTHER'
+      return ResetOf(p) ? 'RESET' : CrashOf(p) ? 'CRASH' : 'OTHER'
     }
     return `${m.client} want:${m.want} seat:${m.seat} ok:${m.ok ? 'Y' : 'N'}`
   })
@@ -152,4 +154,19 @@ test('10. each message encodes to the bytes x2sdk 0.2.1 wrote for it, and decode
   assert.deepEqual(ResetOf(ResetRecord(reset)), reset)
   assert.equal(ReplyOf(ReqRecord(req)), null)
   assert.equal(ReqOf(new Uint8Array([0xf9, 0x07, 0, 0])), null)
+})
+
+test('11. a crash is echoed once, frees no seat, and a restart passes over it', () => {
+  const crash = (nonce: number): Input => ({ stream: 'ctl', rec: CrashRecord({ nonce: BigInt(nonce), client: 'ops' }) })
+  const inputs = [reset(1), req(1, 0, 'a'), req(2, 0, 'b'), crash(2), req(3, 0, 'c'), req(4, 2, 'd'), crash(3), req(5, 0, 'e')]
+  const whole = Run(fresh(4), inputs)
+  assert.deepEqual(Text(whole), [
+    'RESET', 'a want:0 seat:1 ok:Y', 'b want:0 seat:2 ok:Y', 'CRASH',
+    'c want:0 seat:3 ok:Y', 'd want:2 seat:0 ok:N', 'CRASH', 'e want:0 seat:4 ok:Y',
+  ])
+  for (let k = 0; k <= whole.length; k++) {
+    const written = whole.slice(0, k)
+    const resumed = Run(new BoxOffice(Replay(written, 4)), inputs)
+    assert.deepEqual(Text([...written, ...resumed]), Text(whole), `restart after ${k} replies`)
+  }
 })

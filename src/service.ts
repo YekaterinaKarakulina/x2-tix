@@ -37,7 +37,7 @@
 // listener on the Client and in its calls, and each listener notifies the view
 // through onChange.
 import * as x2 from '../vendor/x2sdk/gen/x2_gen'
-import { ReplyOf, ReqRecord, ResetOf, ResetRecord, type ReplyMsg } from './tixmsg'
+import { CrashOf, CrashRecord, ReplyOf, ReqRecord, ResetOf, ResetRecord, type ReplyMsg } from './tixmsg'
 import { Client, MessagesOf, TAIL, type ClientEvent, type Refusal } from '../vendor/x2sdk/lib_x2cli/client'
 import { readStream, type StreamRead } from '../vendor/x2sdk/lib_x2cli/reader'
 import { openWriter, ReopenedError, type Writer } from '../vendor/x2sdk/lib_x2cli/writer'
@@ -72,6 +72,9 @@ export interface Result {
   at: number
 }
 
+// A record of the replies, as onReply hands it on.
+export type ReplyEvent = { kind: 'reply'; msg: ReplyMsg } | { kind: 'reset' } | { kind: 'crash' }
+
 export type ServiceStatus = 'connecting' | 'waiting' | 'live' | 'offline' | 'failed'
 
 // The URL of the gateway that serves this page: the page's own origin, at
@@ -104,7 +107,7 @@ export class Service {
   #liveFrom = TAIL // the reply stream's eof when the read opened; below it is the past
   #nonce = BigInt(Date.now()) * 1000n
   #listeners: Array<() => void> = []
-  #replyListeners: Array<(msg: ReplyMsg | null, pos: bigint, live: boolean) => void> = []
+  #replyListeners: Array<(ev: ReplyEvent, pos: bigint, live: boolean) => void> = []
   // operator mode: the page signs in with an operator's token and may write resets
   readonly operator: boolean
   ctlReady = false // the control stream is open for writing
@@ -119,9 +122,9 @@ export class Service {
     this.client.on((ev) => this.#event(ev))
   }
 
-  // Call FN with each record of the replies as the page reads it: the reply, or null for a
-  // reset, its position, and whether it arrived live.  Returns the call that stops it.
-  onReply(fn: (msg: ReplyMsg | null, pos: bigint, live: boolean) => void): () => void {
+  // Call FN with each record of the replies as the page reads it: a reply, a reset's echo or a
+  // crash's, its position, and whether it arrived live.  Returns the call that stops it.
+  onReply(fn: (ev: ReplyEvent, pos: bigint, live: boolean) => void): () => void {
     this.#replyListeners = [...this.#replyListeners, fn]
     return () => {
       this.#replyListeners = this.#replyListeners.filter((l) => l !== fn)
@@ -137,6 +140,17 @@ export class Service {
     }
     const nonce = this.#nonce++
     await this.#ctl.publish([ResetRecord({ nonce, client: 'ops' })])
+    return nonce
+  }
+
+  // Crash the box office, for the demo: write a crash to the control stream.  The box office
+  // echoes it among the replies and kills itself; systemd starts it again.
+  async crash(): Promise<bigint> {
+    if (!this.#ctl) {
+      throw new Error(this.ctlWhy || 'the control stream is not open for writing')
+    }
+    const nonce = this.#nonce++
+    await this.#ctl.publish([CrashRecord({ nonce, client: 'ops' })])
     return nonce
   }
 
@@ -309,9 +323,10 @@ export class Service {
   #take(payload: Uint8Array, pos: bigint, now: number) {
     const live = pos >= this.#liveFrom
     const msg = ReplyOf(payload)
-    if (msg || ResetOf(payload)) {
+    const ev: ReplyEvent | null = msg ? { kind: 'reply', msg } : ResetOf(payload) ? { kind: 'reset' } : CrashOf(payload) ? { kind: 'crash' } : null
+    if (ev) {
       for (const fn of this.#replyListeners) {
-        fn(msg, pos, live)
+        fn(ev, pos, live)
       }
     }
     if (ResetOf(payload)) {
