@@ -30,6 +30,7 @@
 // colour changed, since a rush of robots brings thousands of replies a second.
 import { NSEAT, SEATS, SECTIONS, STAGE, SeatLabel, SeatOf, VIEW_H, VIEW_W, type Section } from './hall'
 import { FAN_PREFIX, Service, type Result } from './service'
+import { SeatCategories, type Category, type Event } from './model'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 // below this width a tap on the whole hall zooms into a section
@@ -39,7 +40,7 @@ const RESULT_MS = 10000
 // how many of this page's requests the My requests list shows, newest first
 const NATTEMPT = 8
 
-type SeatClass = 'free' | 'robot' | 'fan' | 'mine'
+type SeatClass = 'free' | 'robot' | 'fan' | 'mine' | 'off'
 
 // An SVG element of TAG with ATTRS.
 function Svg(tag: string, attrs: Record<string, string | number>): SVGElement {
@@ -63,26 +64,33 @@ function WantText(want: number): string {
   return want > 0 ? SeatLabel(want) : 'Best free seat'
 }
 
-// One line of the My requests list for answer RESULT: what was asked and what came back.
-function AttemptText(result: Result): string {
-  let ret = `${WantText(result.want)}: yours, ${SeatLabel(result.seat)}`
-  if (!result.ok && result.want > 0) {
-    ret = `${WantText(result.want)}: taken, someone was first`
-  } else if (!result.ok) {
-    ret = `${WantText(result.want)}: sold out`
+// What a buyer reads for a refusal of RESULT.
+function RefusalText(result: Result): string {
+  const texts: Record<string, string> = {
+    taken: `${SeatLabel(result.want)} is taken: someone was first`,
+    not_for_sale: `${WantText(result.want)} is not for sale`,
+    sold_out: 'sold out',
+    not_on_sale: 'the sale is not open',
+    no_such_event: 'no such event',
   }
-  return ret
+  return texts[result.reason] ?? result.reason
 }
 
-// What a fan reads for result RESULT of a request of this page.
-function ResultText(result: Result): string {
-  let ret = `Yours: ${SeatLabel(result.seat)}`
-  if (!result.ok && result.want > 0) {
-    ret = `${SeatLabel(result.want)} is taken. Someone was first; pick another seat.`
-  } else if (!result.ok) {
-    ret = 'Sold out.'
-  }
-  return ret
+// What a buyer reads for the price of RESULT, in the event's CURRENCY.
+function PriceText(result: Result, currency: string): string {
+  return `${result.price} ${currency}`
+}
+
+// One line of the My requests list for answer RESULT: what was asked and what came back.
+function AttemptText(result: Result, currency: string): string {
+  return result.ok
+    ? `${WantText(result.want)}: yours, ${SeatLabel(result.seat)}, ${PriceText(result, currency)}`
+    : `${WantText(result.want)}: ${RefusalText(result)}`
+}
+
+// What a buyer reads for result RESULT of a request of this page.
+function ResultText(result: Result, currency: string): string {
+  return result.ok ? `Yours: ${SeatLabel(result.seat)}, ${PriceText(result, currency)}` : `${RefusalText(result)}.`
 }
 
 export class HallView {
@@ -92,6 +100,11 @@ export class HallView {
   readonly #dots: SVGElement[] = []
   readonly #drawn: SeatClass[] = []
   readonly #status: HTMLElement
+  readonly #artist: HTMLElement
+  readonly #venue: HTMLElement
+  #stageText: SVGElement | null = null
+  #catsOf: Event | null = null // the event version #cats holds
+  #cats: (Category | null)[] = []
   readonly #sold: HTMLElement
   readonly #refused: HTMLElement
   readonly #double: HTMLElement
@@ -109,7 +122,9 @@ export class HallView {
     this.#service = service
     const head = Html('header', 'head')
     const title = Html('div', 'title')
-    title.append(Html('span', 'artist', 'NOVA'), Html('span', 'venue', 'Live at the Arena'))
+    this.#artist = Html('span', 'artist', '')
+    this.#venue = Html('span', 'venue', '')
+    title.append(this.#artist, this.#venue)
     this.#status = Html('span', 'status')
     head.append(title, this.#status)
 
@@ -168,7 +183,7 @@ export class HallView {
     const ret = Svg('g', { class: 'stage' })
     ret.append(Svg('rect', { x: STAGE.x, y: STAGE.y, width: STAGE.w, height: STAGE.h, rx: 10 }))
     const text = Svg('text', { x: STAGE.x + STAGE.w / 2, y: STAGE.y + STAGE.h / 2 + 8, 'text-anchor': 'middle' })
-    text.textContent = '★ NOVA ★'
+    this.#stageText = text
     ret.append(text)
     return ret
   }
@@ -215,11 +230,13 @@ export class HallView {
     }
   }
 
-  // The colour of seat NUMBER: who holds it, if anyone.
+  // The colour of seat NUMBER: who holds it, if anyone, and off for a free seat not on sale.
   #classOf(number: number): SeatClass {
     const who = this.#service.owner.get(number)
     let ret: SeatClass = 'free'
-    if (who === this.#service.name) {
+    if (who === undefined && this.#cats.length > 0 && !this.#cats[number - 1]) {
+      ret = 'off'
+    } else if (who === this.#service.name) {
       ret = 'mine'
     } else if (who !== undefined && who.startsWith(FAN_PREFIX)) {
       ret = 'fan'
@@ -237,7 +254,7 @@ export class HallView {
     const waiting = [...service.waiting.values()].sort((a, b) => b.sent - a.sent)
     const items = [
       ...waiting.map((w) => ({ text: `${WantText(w.want)}: waiting for the box office`, cls: 'wait' })),
-      ...service.results.map((r) => ({ text: AttemptText(r), cls: r.ok ? 'ok' : 'no' })),
+      ...service.results.map((r) => ({ text: AttemptText(r, service.event?.currency ?? ''), cls: r.ok ? 'ok' : 'no' })),
     ].slice(0, NATTEMPT)
     const list = Html('ol', 'attempt-list')
     for (const item of items) {
@@ -250,6 +267,15 @@ export class HallView {
   // Bring the seats, the counts and the messages up to the service's fields.
   #render() {
     const service = this.#service
+    const ev = service.event
+    if (ev !== this.#catsOf) {
+      this.#catsOf = ev
+      this.#cats = ev ? SeatCategories(ev) : []
+      this.#artist.textContent = ev ? ev.title : 'No event on sale'
+      this.#venue.textContent = ev ? `${ev.venue}, ${ev.date.replace('T', ' ')}${ev.state === 'on_sale' ? '' : `: ${ev.state.replace('_', ' ')}`}` : ''
+      if (this.#stageText) this.#stageText.textContent = ev ? `★ ${ev.title} ★` : '★ ★'
+      document.title = ev ? `${ev.title}: ${ev.venue}` : 'x2-tix'
+    }
     for (let i = 0; i < NSEAT; i++) {
       const cls = this.#classOf(i + 1)
       if (cls !== this.#drawn[i]) {
@@ -274,7 +300,7 @@ export class HallView {
     const mine = service.mySeats()
     this.#you.textContent = `You are ${service.name}${mine.length ? `, holding ${mine.map(SeatLabel).join('; ')}` : ''}`
     const last = service.results[0]
-    this.#result.textContent = last && Date.now() - last.at < RESULT_MS ? ResultText(last) : ''
+    this.#result.textContent = last && Date.now() - last.at < RESULT_MS ? ResultText(last, service.event?.currency ?? '') : ''
     this.#result.className = `result ${last?.ok ? 'ok' : 'no'}`
     if (last && last !== this.#shown) {
       this.#shown = last

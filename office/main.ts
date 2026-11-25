@@ -1,30 +1,35 @@
-// The x2-tix box office and its operator tools, on the X2 TypeScript client.
+// The x2-tix box office and its operator tools, on the X2 TypeScript client (src/x2.ts).
 //
-//   boxoffice serve                                   run the box office (hall.ts) until it fails
-//   boxoffice reset [-client:ops]                     open a new sale: write a reset to the control stream
-//   boxoffice sim [-nmsg:600] [-rate:60] [-client:bot]  send robots for the best free seat
-//   boxoffice count                                   count the sale since the last reset from the
-//                                                     replies; exit 1 when a seat sold twice
-//   boxoffice crash [-client:ops]                     crash the box office for the demo: it echoes the
-//                                                     crash, then kills itself, and systemd restarts it
+//   boxoffice serve                       run the box office (hall.ts) until it fails
+//   boxoffice event -file:<json> [-by:ops]  write a version of an event (src/model.ts) to the catalog
+//   boxoffice count -event:<id>           count an event's sale from the replies; exit 1 when a
+//                                         seat sold twice
+//   boxoffice sim -event:<id> [-nmsg:600] [-rate:60] [-client:bot] [-category:<id>]
+//                                         send robots for the best free seat: a load test
 //
 // X2GW names the gateway (ws://127.0.0.1:3000/.well-known/x2, the X2 console's relay on the
-// server).  The token comes from the file X2TOKEN_FILE names (/etc/x2-tix/token), and the box
-// office's X2 user must write the reply stream, which anon reads alone.
+// server).  The token comes from the file X2TOKEN_FILE names (/etc/x2-tix/token): the box
+// office's user tix writes the replies and the stats, the operator's user ops the catalog.
 //
-// serve reads the reply stream to its eof, then follows the request and control streams from
-// their start and answers each input hall.ts decides live.  It exits nonzero on any failure,
-// a lost connection among them, and its supervisor (systemd) starts it again; the restart
-// recovers from the reply stream, so a failure at any point sells no seat twice.
+// serve reads the reply stream to its eof and the catalog to its eof, then follows the catalog
+// and the request stream and answers each request hall.ts decides live.  Each second it writes
+// the counts of every event whose counts changed, and of every event each 30 seconds, to
+// /public/tix/stats.  It exits nonzero on any failure, a lost connection among them, and its
+// supervisor (systemd) starts it again; the restart recovers from the reply stream, so a failure
+// at any point sells no seat twice.
 
 import { readFileSync } from 'node:fs'
 import { Client, EndText, openWriter, Reader, TAIL, type ClientEvent, type Writer } from '../src/x2'
-import { BoxOffice, Count, NSEAT, Replay } from './hall'
-import { CrashOf, CrashRecord, ReqRecord, ResetRecord } from '../src/tixmsg'
+import { BoxOffice, Count, Replay } from './hall'
+import { Problems, type Event } from '../src/model'
+import { BuyRecord, EventOf, EventRecord, StatsRecord } from '../src/tixmsg'
 
 const REQ = '/public/tix/req'
-const CTL = '/public/tix/ctl'
 const REPLY = '/public/tix/reply'
+const CATALOG = '/public/tix/catalog'
+const STATS = '/public/tix/stats'
+const STATS_MS = 1000
+const HEARTBEAT_MS = 30000
 
 function Log(line: string) {
   console.log(`${new Date().toISOString()} ${line}`)
@@ -39,6 +44,13 @@ function Fail(why: string): never {
 function Opt(args: string[], name: string, dflt: string): string {
   const hit = args.find((a) => a.startsWith(`-${name}:`))
   return hit === undefined ? dflt : hit.slice(name.length + 2)
+}
+
+// The value of option -NAME, which the command needs.
+function Need(args: string[], name: string): string {
+  const ret = Opt(args, name, '')
+  if (!ret) Fail(`-${name} is needed`)
+  return ret
 }
 
 function PosInt(args: string[], name: string, dflt: number): number {
@@ -93,72 +105,101 @@ async function All(reader: Reader): Promise<Uint8Array[]> {
   return ret
 }
 
-// Answer each record READER brings with TAKE, writing what it returns to WRITER.  The
-// decision and the publish happen in one turn of the event loop, so the replies go out in the
-// order the box office decided them.  A read of the tail never ends, so an end is a failure.
-// It logs each reset, and the sold count as it reaches each hundred and the full hall.  On a
-// crash it waits until the stream holds the echo, so the restart passes over the crash, and
-// then dies by SIGKILL, as a crash does: no handler runs.
-async function Follow(name: string, reader: Reader, take: (p: Uint8Array) => Uint8Array | null, writer: Writer, office: BoxOffice) {
-  for (;;) {
-    const m = await reader.next()
-    if (m === null) {
-      Fail(`the read of ${name} ended`)
-    }
-    const before = office.hall.nsold
-    const out = take(m.payload)
-    if (out) {
-      await writer.publish([out])
-      const sold = office.hall.nsold
-      if (CrashOf(out)) {
-        await writer.sync()
-        Log(`tix.crash  pos:${m.pos}  comment:"the operator crashed the box office; systemd starts it again"`)
-        process.kill(process.pid, 'SIGKILL')
-        // a process the kernel shields from its own SIGKILL (the first of a pid namespace, where
-        // the unit's --init keeps node from running) gets here, and still ends at once
-        process.exit(137)
-      } else if (name === CTL) {
-        Log(`tix.reset  pos:${m.pos}`)
-      } else if (sold !== before && (sold % 100 === 0 || sold === office.hall.nseat)) {
-        Log(`tix.sold  nsold:${sold}`)
-      }
-    }
-  }
+// The next record of READER, which follows a tail and so never ends: an end is a failure.
+async function Next(name: string, reader: Reader) {
+  const m = await reader.next()
+  if (m === null) Fail(`the read of ${name} ended`)
+  return m
 }
 
 async function Serve() {
+  const started = Date.now()
   const client = await Connect()
   const reply = await openWriter(client, REPLY, 'lane')
   const eof = reply.next
-  const log = Replay(await All(new Reader(client, REPLY, (o) => [o.beg, eof])), NSEAT)
+  const log = Replay(await All(new Reader(client, REPLY, (o) => [o.beg, eof])))
   const office = new BoxOffice(log)
-  Log(`tix.resume  replies:${eof}  answered:${log.answered.length}  resets:${log.nreset}  nsold:${log.hall.nsold}`)
+  const stats = await openWriter(client, STATS, 'lane')
+
+  // the catalog to its eof, before any request is decided, then on as it grows
+  let opened: { beg: bigint; eof: bigint } | null = null
+  const catalog = new Reader(client, CATALOG, (o) => {
+    opened = { beg: o.beg, eof: o.eof }
+    return [o.beg, TAIL]
+  })
+  for (let t0 = Date.now(); opened === null; await new Promise((r) => setTimeout(r, 10))) {
+    if (Date.now() - t0 > 30000) Fail(`${CATALOG} did not open in 30 s; scripts/setup.sh makes it`)
+  }
+  const { beg, eof: catalogEof } = opened as { beg: bigint; eof: bigint }
+  while (catalogEof > beg) {
+    const m = await Next(CATALOG, catalog)
+    office.catalog(m.payload)
+    if (m.pos + 1n >= catalogEof) break
+  }
+  const nsold = [...office.sales.values()].reduce((n, s) => n + s.nsold, 0)
+  Log(`tix.resume  replies:${eof}  answered:${log.answered.length}  events:${office.sales.size}  nsold:${nsold}  catalog:${catalogEof}`)
+
+  // the counts, each second for an event whose counts changed, and each 30 s for every event
+  const last = new Map<string, { text: string; at: number }>()
+  const tick = async () => {
+    const now = Date.now()
+    const records: Uint8Array[] = []
+    for (const s of office.stats(now, started)) {
+      const text = JSON.stringify({ ...s, at: 0 })
+      const prev = last.get(s.event)
+      if (!prev || prev.text !== text || now - prev.at >= HEARTBEAT_MS) {
+        records.push(StatsRecord(s))
+        last.set(s.event, { text, at: now })
+      }
+    }
+    if (records.length) await stats.publish(records)
+  }
+  setInterval(() => tick().catch((e) => Fail(`the stats write failed: ${e instanceof Error ? e.message : e}`)), STATS_MS)
+
+  const followCatalog = async () => {
+    for (;;) {
+      const m = await Next(CATALOG, catalog)
+      office.catalog(m.payload)
+      const ev = EventOf(m.payload)?.event
+      if (ev) Log(`tix.event  id:${ev.id}  state:${ev.state}  categories:${ev.categories.length}`)
+    }
+  }
+  const followRequests = async (req: Reader) => {
+    for (;;) {
+      const m = await Next(REQ, req)
+      const out = office.request(m.payload)
+      // the decision and the publish happen in one turn of the event loop, so the replies go
+      // out in the order the box office decided them
+      if (out) await reply.publish([out])
+    }
+  }
   const req = new Reader(client, REQ, (o) => [o.beg, TAIL])
-  const ctl = new Reader(client, CTL, (o) => [o.beg, TAIL])
-  await Promise.all([
-    Follow(REQ, req, (p) => office.request(p), reply, office),
-    Follow(CTL, ctl, (p) => office.control(p), reply, office),
-  ])
+  await Promise.all([followCatalog(), followRequests(req)])
 }
 
 // Write RECORDS to stream NAME, one every 1/RATE seconds, and settle once the stream holds them.
 async function Send(name: string, records: Uint8Array[], rate: number) {
   const client = await Connect()
-  const writer = await openWriter(client, name, 'lane')
+  const writer: Writer = await openWriter(client, name, 'lane')
+  const t0 = Date.now()
   for (let i = 0; i < records.length; i++) {
     await writer.publish([records[i]])
-    if (i + 1 < records.length) {
-      await new Promise((r) => setTimeout(r, 1000 / rate))
-    }
+    const due = t0 + ((i + 1) * 1000) / rate - Date.now()
+    if (due > 0 && i + 1 < records.length) await new Promise((r) => setTimeout(r, due))
   }
   await writer.sync()
 }
 
 async function Main(argv: string[]) {
   const [cmd, ...args] = argv
-  const known: Record<string, string[]> = { serve: [], reset: ['client'], sim: ['nmsg', 'rate', 'client'], count: [], crash: ['client'] }
+  const known: Record<string, string[]> = {
+    serve: [],
+    event: ['file', 'by'],
+    count: ['event'],
+    sim: ['event', 'nmsg', 'rate', 'client', 'category'],
+  }
   if (!(cmd in known)) {
-    Fail(`usage: boxoffice serve | reset [-client:ops] | sim [-nmsg:600] [-rate:60] [-client:bot] | count | crash [-client:ops]`)
+    Fail('usage: boxoffice serve | event -file:<json> [-by:ops] | count -event:<id> | sim -event:<id> [-nmsg:600] [-rate:60] [-client:bot] [-category:<id>]')
   }
   for (const a of args) {
     const name = /^-([a-z]+):/.exec(a)?.[1]
@@ -168,28 +209,35 @@ async function Main(argv: string[]) {
   }
   if (cmd === 'serve') {
     await Serve()
+  } else if (cmd === 'event') {
+    const path = Need(args, 'file')
+    let ev: Event
+    try {
+      ev = JSON.parse(readFileSync(path === '-' ? 0 : path, 'utf-8'))
+    } catch (e) {
+      Fail(`cannot read the event ${path}: ${e instanceof Error ? e.message : e}`)
+    }
+    const problems = Problems(ev)
+    if (problems.length) Fail(`the event ${ev.id} is not valid: ${problems.join('; ')}`)
+    await Send(CATALOG, [EventRecord({ by: Opt(args, 'by', 'ops'), event: ev })], 1)
+    Log(`tix.event_sent  id:${ev.id}  state:${ev.state}`)
   } else if (cmd === 'count') {
+    const event = Need(args, 'event')
     const client = await Connect()
-    const t = Count(await All(new Reader(client, REPLY, (o) => [o.beg, o.eof])))
-    console.log(`seats sold: ${t.nsold}  sold twice: ${t.ntwice}  refused: ${t.nrefused}  resets: ${t.nreset}`)
+    const t = Count(await All(new Reader(client, REPLY, (o) => [o.beg, o.eof])), event)
+    console.log(`event: ${event}  seats sold: ${t.nsold}  sold twice: ${t.ntwice}  refused: ${t.nrefused}  revenue: ${t.revenue}`)
     process.exit(t.ntwice > 0 ? 1 : 0)
-  } else if (cmd === 'crash') {
-    const client = Opt(args, 'client', 'ops')
-    const nonce = BigInt(Date.now())
-    await Send(CTL, [CrashRecord({ nonce, client })], 1)
-    Log(`tix.crash_sent  nonce:${nonce}  client:${client}`)
-  } else if (cmd === 'reset') {
-    const client = Opt(args, 'client', 'ops')
-    const nonce = BigInt(Date.now())
-    await Send(CTL, [ResetRecord({ nonce, client })], 1)
-    Log(`tix.reset_sent  nonce:${nonce}  client:${client}`)
   } else {
+    const event = Need(args, 'event')
     const n = PosInt(args, 'nmsg', 600)
     const rate = PosInt(args, 'rate', 60)
     const client = Opt(args, 'client', 'bot')
-    const records = Array.from({ length: n }, (_, i) => ReqRecord({ nonce: BigInt(i + 1), seat: 0, client: `${client}${i + 1}` }))
+    const category = Opt(args, 'category', '')
+    const nonce0 = BigInt(Date.now()) * 1000n
+    const records = Array.from({ length: n }, (_, i) =>
+      BuyRecord({ nonce: nonce0 + BigInt(i), event, seat: 0, category, account: `${client}${i + 1}` }))
     await Send(REQ, records, rate)
-    Log(`tix.sim_sent  nmsg:${n}  rate:${rate}  client:${client}`)
+    Log(`tix.sim_sent  event:${event}  nmsg:${n}  rate:${rate}  client:${client}`)
   }
   process.exit(0)
 }

@@ -1,10 +1,10 @@
 #!/bin/bash
 # Prepare an X2 for x2-tix, /opt/x2-tix/tix-init.sh on the server:
 #   tix-init.sh <X2 container> <token dir>
-# It makes the streams under /public/tix and their ACLs (anyone writes requests, only tix writes
-# replies, tix and ops write resets and crashes), retires samp_tix (a userproc tix) where one
-# runs, and creates the X2 users tix (the box office) and ops (the operator's page) with their
-# first tokens in <token dir>/token and ops.token, mode 600, never printed.  A second run
+# It makes the streams under /public/tix and their ACLs (anyone writes requests; only ops, the
+# admin, writes the catalog; only tix, the box office, writes the replies and the stats),
+# retires samp_tix (a userproc tix) where one runs, and creates the X2 users tix and ops with
+# their first tokens in <token dir>/token and ops.token, mode 600, never printed.  A second run
 # changes nothing.  scripts/setup.sh runs it on the server's X2, scripts/itest.sh on its own.
 set -euo pipefail
 ctr="$1"
@@ -16,10 +16,11 @@ x2cli() {
 
 printf '%s\n' \
     'path /public/tix -create -t:dir -p' \
-    'path /public/tix/req /public/tix/ctl -create -p -parent:/sys/txn/part-1' \
-    'path /public/tix/reply -create -p' \
-    'acl /public/tix/ctl -addperm:all:-w' \
-    'acl /public/tix/reply -addperm:all:-w' | x2cli >/dev/null
+    'path /public/tix/req -create -p -parent:/sys/txn/part-1' \
+    'path /public/tix/reply /public/tix/catalog /public/tix/stats -create -p' \
+    'acl /public/tix/reply -addperm:all:-w' \
+    'acl /public/tix/catalog -addperm:all:-w' \
+    'acl /public/tix/stats -addperm:all:-w' | x2cli >/dev/null
 echo "tix-init: streams and ACLs under /public/tix"
 if echo 'userproc tix -ssim' | x2cli | grep -q -E '^x2rest.Userproc .* name:tix( |$)'; then
     echo 'userproc tix -del' | x2cli >/dev/null
@@ -46,5 +47,5 @@ token tix "$dir/token"
 token ops "$dir/ops.token"
 printf '%s\n' \
     'acl /public/tix/reply -addperm:tix:+w' \
-    'acl /public/tix/ctl -addperm:tix:+w' \
-    'acl /public/tix/ctl -addperm:ops:+w' | x2cli >/dev/null
+    'acl /public/tix/stats -addperm:tix:+w' \
+    'acl /public/tix/catalog -addperm:ops:+w' | x2cli >/dev/null

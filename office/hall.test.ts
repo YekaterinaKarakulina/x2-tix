@@ -1,179 +1,205 @@
-// Check the box office's decisions and its recovery from the reply stream over the orders of
-// events a crash and a restart can produce.
+// Check the box office's decisions over events, prices and sale states, and its recovery from
+// the reply stream over the orders of events a crash and a restart can produce.
 //
-// 1. Check that requests sell the best free seat and a named free seat, and refuse a taken one.
-// 2. Check that a reset on the control stream frees every seat and is echoed.
-// 3. Check that a reset a buyer writes to the request stream writes nothing.
-// 4. Check that a sold-out hall refuses the best free seat.
-// 5. Check that a restart after every reply was written writes nothing for the old inputs.
-// 6. Check that a crash after each prefix of the replies, with resets among the inputs,
-//    resumes with the same replies, and no seat sells twice.
-// 7. Check that a restart reading the control stream before the request stream keeps the hall.
-// 8. Check that a request stream that disagrees with the replies stops the start.
-// 9. Check that the count takes the sale since the last reset, and counts a seat sold twice.
-// 10. Check that each message encodes to the bytes x2sdk 0.2.1 wrote for it, and decodes back.
-// 11. Check that a crash is echoed once and frees no seat, and that a restart after each prefix
-//     of the replies passes over the crash it echoed and writes the same replies.
-// 12. Check that no file of the app but src/x2.ts imports vendor/x2sdk.
+// 1. Check that requests sell the best free seat, the best of a category and a named seat, at
+//    the category's price, and refuse a taken seat, a seat not on sale and an unknown event.
+// 2. Check that only an event on sale sells: draft, paused and closed refuse.
+// 3. Check that a price change applies to later sales and leaves the sold seats' prices.
+// 4. Check that a category sells out while another still sells.
+// 5. Check that a crash after each prefix of the replies, with two events, state changes and
+//    a price change among the inputs, resumes with the same replies, and no seat sells twice.
+// 6. Check that a request stream that disagrees with the replies stops the start.
+// 7. Check that the count takes one event's sale, and counts a seat sold twice.
+// 8. Check that the stats give each category's capacity, seats sold and revenue.
+// 9. Check that each message encodes to its fixed bytes, decodes back, and that a body of an
+//    unknown version reads as no message.
+// 10. Check that no file of the app but src/x2.ts imports vendor/x2sdk.
 
 import { test } from 'node:test'
-import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
 import { BoxOffice, Count, Replay } from './hall'
-import { CrashOf, CrashRecord, ReplyOf, ReplyRecord, ReqOf, ReqRecord, ResetOf, ResetRecord } from '../src/tixmsg'
+import { SEATS } from '../src/hall'
+import type { Event, SaleState } from '../src/model'
+import { BuyOf, BuyRecord, EventOf, EventRecord, SoldOf, SoldRecord, StatsOf, StatsRecord } from '../src/tixmsg'
 
-type Input = { stream: 'req' | 'ctl'; rec: Uint8Array }
-const req = (nonce: number, seat: number, client: string): Input => ({ stream: 'req', rec: ReqRecord({ nonce: BigInt(nonce), seat, client }) })
-const reset = (nonce: number): Input => ({ stream: 'ctl', rec: ResetRecord({ nonce: BigInt(nonce), client: 'ops' }) })
+type Input = { stream: 'catalog' | 'req'; rec: Uint8Array }
+
+// The seat numbers of SECTION, row ROW, in order.
+const seats = (section: string, row: number) => SEATS.filter((s) => s.section.name === section && s.row === row).map((s) => s.number)
+const FLOOR1 = seats('Floor', 1)
+const FLOOR3 = seats('Floor', 3)
+const STAND_A1 = seats('A', 1)
+const STAND_C1 = seats('C', 1)
+
+// An event with VIP (floor rows 1-2, 100), Floor (the rest of the floor, 50) and Stands (A, B,
+// G, H, 20); the back stands C to F are not on sale.
+function Ev(id: string, state: SaleState, over: Partial<Event> = {}): Event {
+  return {
+    id, kind: 'concert', title: `Event ${id}`, date: '2026-12-31T20:00', venue: 'Arena', currency: 'EUR', state,
+    categories: [
+      { id: 'vip', name: 'VIP', price: 100, color: '#ffc83d' },
+      { id: 'floor', name: 'Floor', price: 50, color: '#2fc9a8' },
+      { id: 'stand', name: 'Stands', price: 20, color: '#5b6fd6' },
+    ],
+    rules: [
+      { category: 'vip', section: 'Floor', rows: [1, 2] },
+      { category: 'floor', section: 'Floor' },
+      ...['A', 'B', 'G', 'H'].map((section) => ({ category: 'stand', section })),
+    ],
+    ...over,
+  }
+}
+const cat = (ev: Event): Input => ({ stream: 'catalog', rec: EventRecord({ by: 'ops', event: ev }) })
+const buy = (nonce: number, event: string, seat: number, account: string, category = ''): Input =>
+  ({ stream: 'req', rec: BuyRecord({ nonce: BigInt(nonce), event, seat, category, account }) })
 
 // Feed INPUTS to OFFICE in order and return the records it writes.
 function Run(office: BoxOffice, inputs: Input[]): Uint8Array[] {
   const ret: Uint8Array[] = []
   for (const i of inputs) {
-    const out = i.stream === 'req' ? office.request(i.rec) : office.control(i.rec)
-    if (out) {
-      ret.push(out)
+    if (i.stream === 'catalog') {
+      office.catalog(i.rec)
+    } else {
+      const out = office.request(i.rec)
+      if (out) ret.push(out)
     }
   }
   return ret
 }
 
-// The replies as text: seat:N ok:Y/N for each reply, RESET for each echo.
-function Text(out: Uint8Array[]): string[] {
-  return out.map((p) => {
-    const m = ReplyOf(p)
-    if (!m) {
-      return ResetOf(p) ? 'RESET' : CrashOf(p) ? 'CRASH' : 'OTHER'
-    }
-    return `${m.client} want:${m.want} seat:${m.seat} ok:${m.ok ? 'Y' : 'N'}`
-  })
-}
+// The replies as text.
+const Text = (out: Uint8Array[]) => out.map((p) => {
+  const m = SoldOf(p)!
+  return m.ok ? `${m.account} ${m.event}:${m.seat} ${m.category} ${m.price}` : `${m.account} ${m.event} ${m.reason}`
+})
 
-// The count of seats some reply sold twice since the last reset, as the page counts it.
-function SoldTwice(out: Uint8Array[]): number {
-  let owner = new Set<number>()
-  let ret = 0
-  for (const p of out) {
-    const m = ReplyOf(p)
-    if (ResetOf(p)) {
-      owner = new Set()
-    } else if (m) {
-      if (m.ok && owner.has(m.seat)) ret++
-      if (m.ok) owner.add(m.seat)
-    }
-  }
-  return ret
-}
+const fresh = () => new BoxOffice(Replay([]))
 
-const fresh = (nseat = 10) => new BoxOffice(Replay([], nseat))
-
-test('1. requests sell the best free seat and a named free seat, and refuse a taken one', () => {
-  const out = Run(fresh(), [req(1, 0, 'a'), req(2, 1, 'b'), req(3, 5, 'c'), req(4, 0, 'd'), req(5, 11, 'e')])
+test('1. requests sell at the category price, and refuse a taken seat, one off sale, an unknown event', () => {
+  const out = Run(fresh(), [
+    cat(Ev('nova', 'on_sale')),
+    buy(1, 'nova', 0, 'a'),
+    buy(2, 'nova', 0, 'b', 'stand'),
+    buy(3, 'nova', FLOOR3[4], 'c'),
+    buy(4, 'nova', FLOOR3[4], 'd'),
+    buy(5, 'nova', STAND_C1[0], 'e'),
+    buy(6, 'gone', 0, 'f'),
+  ])
   assert.deepEqual(Text(out), [
-    'a want:0 seat:1 ok:Y',
-    'b want:1 seat:0 ok:N',
-    'c want:5 seat:5 ok:Y',
-    'd want:0 seat:2 ok:Y',
-    'e want:11 seat:0 ok:N',
+    `a nova:${FLOOR1[0]} vip 100`,
+    `b nova:${STAND_A1[0]} stand 20`,
+    `c nova:${FLOOR3[4]} floor 50`,
+    'd nova taken',
+    'e nova not_for_sale',
+    'f gone no_such_event',
   ])
 })
 
-test('2. a reset on the control stream frees every seat and is echoed', () => {
+test('2. only an event on sale sells', () => {
+  const out = Run(fresh(), [
+    cat(Ev('nova', 'draft')), buy(1, 'nova', 0, 'a'),
+    cat(Ev('nova', 'on_sale')), buy(2, 'nova', 0, 'b'),
+    cat(Ev('nova', 'paused')), buy(3, 'nova', 0, 'c'),
+    cat(Ev('nova', 'on_sale')), buy(4, 'nova', 0, 'd'),
+    cat(Ev('nova', 'closed')), buy(5, 'nova', 0, 'e'),
+  ])
+  assert.deepEqual(Text(out), [
+    'a nova not_on_sale', `b nova:${FLOOR1[0]} vip 100`, 'c nova not_on_sale', `d nova:${FLOOR1[1]} vip 100`, 'e nova not_on_sale',
+  ])
+})
+
+test('3. a price change applies to later sales and leaves the sold seats', () => {
   const office = fresh()
-  const out = Run(office, [req(1, 0, 'a'), req(2, 0, 'b'), reset(9), req(3, 0, 'c')])
-  assert.deepEqual(Text(out), ['a want:0 seat:1 ok:Y', 'b want:0 seat:2 ok:Y', 'RESET', 'c want:0 seat:1 ok:Y'])
-  assert.equal(office.hall.nsold, 1)
+  const dear = Ev('nova', 'on_sale', {})
+  dear.categories[0] = { ...dear.categories[0], price: 150 }
+  const out = Run(office, [cat(Ev('nova', 'on_sale')), buy(1, 'nova', 0, 'a'), cat(dear), buy(2, 'nova', 0, 'b')])
+  assert.deepEqual(Text(out), [`a nova:${FLOOR1[0]} vip 100`, `b nova:${FLOOR1[1]} vip 150`])
+  assert.equal(office.sales.get('nova')!.revenue, 250)
 })
 
-test('3. a reset a buyer writes to the request stream writes nothing', () => {
-  const office = fresh()
-  const out = Run(office, [req(1, 0, 'a'), { stream: 'req', rec: ResetRecord({ nonce: 7n, client: 'fan' }) }, req(2, 0, 'b')])
-  assert.deepEqual(Text(out), ['a want:0 seat:1 ok:Y', 'b want:0 seat:2 ok:Y'])
+test('4. a category sells out while another still sells', () => {
+  const small = Ev('tiny', 'on_sale', { rules: [{ category: 'vip', section: 'Floor', rows: [1, 1] }, { category: 'stand', section: 'A', rows: [1, 1] }] })
+  const inputs = [cat(small), ...Array.from({ length: 20 }, (_, i) => buy(i + 1, 'tiny', 0, `r${i}`, 'vip')), buy(99, 'tiny', 0, 'x', 'vip'), buy(100, 'tiny', 0, 'y', 'stand')]
+  const t = Text(Run(fresh(), inputs))
+  assert.equal(t.filter((l) => l.endsWith('vip 100')).length, 20)
+  assert.deepEqual(t.slice(-2), ['x tiny sold_out', `y tiny:${STAND_A1[0]} stand 20`])
 })
 
-test('4. a sold-out hall refuses the best free seat', () => {
-  const out = Run(fresh(2), [req(1, 0, 'a'), req(2, 0, 'b'), req(3, 0, 'c')])
-  assert.deepEqual(Text(out), ['a want:0 seat:1 ok:Y', 'b want:0 seat:2 ok:Y', 'c want:0 seat:0 ok:N'])
-})
-
-// A sale with two resets, clashes and a sold-out stretch, in one recorded order.
+// Two events, sold side by side, with state changes and a price change among the requests.
+const dearer = Ev('match', 'on_sale')
+dearer.categories[2] = { ...dearer.categories[2], price: 30 }
 const SALE: Input[] = [
-  req(1, 0, 'a'), req(2, 3, 'b'), req(3, 3, 'c'), reset(10), req(4, 0, 'd'), req(5, 0, 'e'),
-  req(6, 1, 'f'), req(7, 0, 'g'), req(8, 0, 'h'), req(9, 0, 'i'), reset(11), req(10, 2, 'j'), req(11, 0, 'k'),
+  cat(Ev('nova', 'draft')), cat(Ev('match', 'on_sale')),
+  buy(1, 'nova', 0, 'a'), buy(2, 'match', 0, 'b', 'stand'),
+  cat(Ev('nova', 'on_sale')),
+  buy(3, 'nova', 0, 'c'), buy(4, 'nova', FLOOR1[0], 'd'), buy(5, 'match', STAND_A1[0], 'e'),
+  cat(dearer),
+  buy(6, 'match', 0, 'f', 'stand'), buy(7, 'nova', FLOOR3[0], 'g'),
+  cat(Ev('nova', 'paused')),
+  buy(8, 'nova', 0, 'h'), buy(9, 'match', 0, 'i'),
+  cat(Ev('nova', 'on_sale')),
+  buy(10, 'nova', 0, 'j'), buy(11, 'match', FLOOR1[0], 'k'),
 ]
 
-test('5. a restart after every reply was written writes nothing for the old inputs', () => {
-  const first = Run(fresh(4), SALE)
-  const office = new BoxOffice(Replay(first, 4))
-  assert.deepEqual(Run(office, SALE), [])
-  assert.ok(office.caughtUp)
-  assert.deepEqual(Text(Run(office, [req(12, 0, 'l')])), ['l want:0 seat:3 ok:Y'])
-})
-
-test('6. a crash after each prefix of the replies resumes with the same replies, none sold twice', () => {
-  const whole = Run(fresh(4), SALE)
+test('5. a crash after each prefix of the replies resumes with the same replies, none sold twice', () => {
+  const whole = Run(fresh(), SALE)
+  assert.equal(whole.length, 11)
   for (let k = 0; k <= whole.length; k++) {
     const written = whole.slice(0, k)
-    const resumed = Run(new BoxOffice(Replay(written, 4)), SALE)
+    const resumed = Run(new BoxOffice(Replay(written)), SALE)
     const all = [...written, ...resumed]
     assert.deepEqual(Text(all), Text(whole), `crash after ${k} replies`)
-    assert.equal(SoldTwice(all), 0, `crash after ${k} replies`)
+    for (const ev of ['nova', 'match']) assert.equal(Count(all, ev).ntwice, 0, `crash after ${k} replies, ${ev}`)
   }
 })
 
-test('7. a restart reading the control stream before the request stream keeps the hall', () => {
-  const first = Run(fresh(4), SALE)
-  const office = new BoxOffice(Replay(first, 4))
-  const ctlFirst = [...SALE.filter((i) => i.stream === 'ctl'), ...SALE.filter((i) => i.stream === 'req')]
-  assert.deepEqual(Run(office, ctlFirst), [])
-  assert.equal(office.hall.nsold, new BoxOffice(Replay(first, 4)).hall.nsold)
+test('6. a request stream that disagrees with the replies stops the start', () => {
+  const first = Run(fresh(), [cat(Ev('nova', 'on_sale')), buy(1, 'nova', 0, 'a')])
+  const office = new BoxOffice(Replay(first))
+  assert.throws(() => office.request(buy(1, 'nova', 0, 'zz').rec), /reply 0 answers nonce:1 event:nova want:0 account:a/)
 })
 
-test('8. a request stream that disagrees with the replies stops the start', () => {
-  const first = Run(fresh(4), [req(1, 0, 'a')])
-  const office = new BoxOffice(Replay(first, 4))
-  assert.throws(() => office.request(req(1, 0, 'zz').rec), /reply 0 answers nonce:1 want:0 client:a/)
+test('7. the count takes one event, and counts a seat sold twice', () => {
+  const whole = Run(fresh(), SALE)
+  assert.deepEqual(Count(whole, 'nova'), { nsold: 3, ntwice: 0, nrefused: 3, revenue: 250 })
+  const forged = [...whole, SoldRecord({ nonce: 99n, event: 'nova', want: 0, seat: FLOOR1[0], ok: true, reason: 'ok', category: 'vip', price: 100, account: 'x' })]
+  assert.equal(Count(forged, 'nova').ntwice, 1)
 })
 
-test('9. the count takes the sale since the last reset, and counts a seat sold twice', () => {
-  const sale = Run(fresh(4), SALE)
-  assert.deepEqual(Count(sale), { nsold: 2, ntwice: 0, nrefused: 0, nreset: 2 })
-  const forged = [...sale, ReplyRecord({ nonce: 99n, want: 2, seat: 2, ok: true, client: 'x' }), ReplyRecord({ nonce: 100n, want: 0, seat: 0, ok: false, client: 'y' })]
-  assert.deepEqual(Count(forged), { nsold: 2, ntwice: 1, nrefused: 1, nreset: 2 })
-})
-
-// The bytes x2sdk 0.2.1's ams.SampTix*_Encode wrote for these messages.
-const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
-test('10. each message encodes to the bytes x2sdk 0.2.1 wrote for it, and decodes back', () => {
-  const req = { nonce: 123456789012345n, seat: 7, client: 'fan-ab3d\u00e9' }
-  const reply = { nonce: 123456789012345n, want: 0, seat: 214, ok: true, client: 'fan-ab3d\u00e9' }
-  const reset = { nonce: 1795506687792n, client: 'ops' }
-  assert.equal(hex(ReqRecord(req)), 'f90700001e00000079df0d86487000000700000066616e2d61623364c3a9')
-  assert.equal(hex(ReplyRecord(reply)), 'fa0700002300000079df0d864870000000000000d60000000166616e2d61623364c3a9')
-  assert.equal(hex(ResetRecord(reset)), 'fc0700001300000030cf890ca20100006f7073')
-  assert.deepEqual(ReqOf(ReqRecord(req)), req)
-  assert.deepEqual(ReplyOf(ReplyRecord(reply)), reply)
-  assert.deepEqual(ResetOf(ResetRecord(reset)), reset)
-  assert.equal(ReplyOf(ReqRecord(req)), null)
-  assert.equal(ReqOf(new Uint8Array([0xf9, 0x07, 0, 0])), null)
-})
-
-test('11. a crash is echoed once, frees no seat, and a restart passes over it', () => {
-  const crash = (nonce: number): Input => ({ stream: 'ctl', rec: CrashRecord({ nonce: BigInt(nonce), client: 'ops' }) })
-  const inputs = [reset(1), req(1, 0, 'a'), req(2, 0, 'b'), crash(2), req(3, 0, 'c'), req(4, 2, 'd'), crash(3), req(5, 0, 'e')]
-  const whole = Run(fresh(4), inputs)
-  assert.deepEqual(Text(whole), [
-    'RESET', 'a want:0 seat:1 ok:Y', 'b want:0 seat:2 ok:Y', 'CRASH',
-    'c want:0 seat:3 ok:Y', 'd want:2 seat:0 ok:N', 'CRASH', 'e want:0 seat:4 ok:Y',
+test('8. the stats give each category its capacity, seats sold and revenue', () => {
+  const office = fresh()
+  Run(office, SALE)
+  const nova = office.stats(1000, 500).find((s) => s.event === 'nova')!
+  // the floor's 200 seats and the stands A, B, G and H, five rows of twenty each
+  assert.equal(nova.cap, 600)
+  assert.deepEqual(nova.categories, [
+    { id: 'vip', cap: 40, sold: 2, revenue: 200 },
+    { id: 'floor', cap: 160, sold: 1, revenue: 50 },
+    { id: 'stand', cap: 400, sold: 0, revenue: 0 },
   ])
-  for (let k = 0; k <= whole.length; k++) {
-    const written = whole.slice(0, k)
-    const resumed = Run(new BoxOffice(Replay(written, 4)), inputs)
-    assert.deepEqual(Text([...written, ...resumed]), Text(whole), `restart after ${k} replies`)
-  }
+  assert.deepEqual([nova.sold, nova.revenue, nova.refused, nova.state, nova.started], [3, 250, 3, 'on_sale', 500])
 })
 
-test('12. no file of the app but src/x2.ts imports vendor/x2sdk', () => {
+test('9. each message encodes to its fixed bytes, decodes back, and an unknown version is no message', () => {
+  const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
+  const buyMsg = { nonce: 123456789012345678n, event: 'nova', seat: 7, category: '', account: 'fan-é' }
+  const sold = { nonce: 1n, event: 'nova', want: 0, seat: 21, ok: true, reason: 'ok' as const, category: 'vip', price: 100, account: 'a' }
+  assert.equal(hex(BuyRecord(buyMsg)), 'ff070000650000007b2276223a312c226e6f6e6365223a22313233343536373839303132333435363738222c226576656e74223a226e6f7661222c2273656174223a372c2263617465676f7279223a22222c226163636f756e74223a2266616e2dc3a9227d')
+  assert.equal(hex(SoldRecord(sold)), '00080000800000007b2276223a312c226e6f6e6365223a2231222c226576656e74223a226e6f7661222c2277616e74223a302c2273656174223a32312c226f6b223a747275652c22726561736f6e223a226f6b222c2263617465676f7279223a22766970222c227072696365223a3130302c226163636f756e74223a2261227d')
+  assert.deepEqual(BuyOf(BuyRecord(buyMsg)), buyMsg)
+  assert.deepEqual(SoldOf(SoldRecord(sold)), sold)
+  const ev = Ev('nova', 'on_sale')
+  assert.deepEqual(EventOf(EventRecord({ by: 'ops', event: ev })), { by: 'ops', event: ev })
+  const stats = { at: 1, event: 'nova', state: 'on_sale', cap: 2, sold: 1, revenue: 9, refused: 0, requests: 1, started: 0, categories: [{ id: 'vip', cap: 2, sold: 1, revenue: 9 }] }
+  assert.deepEqual(StatsOf(StatsRecord(stats)), stats)
+  const later = BuyRecord(buyMsg)
+  later.set(new TextEncoder().encode('{"v":2'), 8)
+  assert.equal(BuyOf(later), null)
+  assert.equal(SoldOf(BuyRecord(buyMsg)), null)
+})
+
+test('10. no file of the app but src/x2.ts imports vendor/x2sdk', () => {
   const offenders: string[] = []
   for (const dir of ['src', 'office']) {
     for (const f of readdirSync(dir)) {

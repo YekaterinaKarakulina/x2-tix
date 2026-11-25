@@ -4,10 +4,11 @@
 # On the server it starts an X2 of its own beside the live one (the container x2-itest on
 # 127.0.0.1:3100, a fresh instance), prepares it with deploy/tix-init.sh, starts the box office
 # of this checkout against it, and checks the sale end to end:
-#   1. reset, then 600 robots for the best free seat: 600 sold
-#   2. crash: the box office echoes the crash and dies with SIGKILL (exit 137)
+#   1. the operator (ops) puts an event of 1000 seats on sale; 600 robots buy: 600 sold
+#   2. a crash: podman kills the box office with SIGKILL (exit 137)
 #   3. 600 more robots while it is down, then a restart: it recovers from its replies
 #   4. the count: 1000 sold, none twice, 200 refused
+#   5. the operator pauses the sale; 10 more robots: all refused, still 1000 sold
 # It removes the containers and the directory it made, x2-itest, x2-tix-itest and
 # /tmp/x2-tix-itest, and exits 1 on the first check that fails.
 #
@@ -22,7 +23,9 @@ ssh "$host" 'rm -rf /tmp/x2-tix-itest && install -d -m 700 /tmp/x2-tix-itest'
 scp -q dist-office/boxoffice.mjs deploy/x2-entry.sh deploy/tix-init.sh "$host:/tmp/x2-tix-itest/"
 echo "itest: $image"
 
-ssh "$host" bash -s "$image" <<'EOF'
+# the remote script's last line is itest: PASS; a run that ends without it failed, whatever its
+# exit status, so the verdict rests on what the run printed
+ssh "$host" bash -s "$image" <<'EOF' | tee /dev/stderr | grep -q '^itest: PASS$' || { echo "itest: FAIL: the run ended without itest: PASS" >&2; exit 1; }
 set -euo pipefail
 image="$1"
 d=/tmp/x2-tix-itest
@@ -38,10 +41,27 @@ fail() {
     podman logs --tail 20 x2-tix-itest 2>&1 | sed 's/^/itest:   office: /' >&2 || true
     exit 1
 }
-cli() {
-    podman run --rm --network host -e X2GW=$gw -e X2TOKEN_FILE=/run/token \
-        -v $d/boxoffice.mjs:/app/boxoffice.mjs:ro -v $d/token:/run/token:ro \
+# Run boxoffice with the token of user TOKEN (token: tix, ops.token: ops).  Only with IN set
+# does it read stdin: this script itself arrives on bash's stdin, which a podman run -i would
+# swallow, ending the script early with exit 0.
+as() {
+    local token="$1"
+    shift
+    podman run --rm ${IN:+-i} --network host -e X2GW=$gw -e X2TOKEN_FILE=/run/token \
+        -v $d/boxoffice.mjs:/app/boxoffice.mjs:ro -v $d/$token:/run/token:ro \
         docker.io/library/node:24-slim node /app/boxoffice.mjs "$@"
+}
+cli() {
+    as token "$@"
+}
+# Write version STATE of the itest event, every seat of the hall on sale at one price.
+event() {
+    printf '%s' '{"id":"itest","kind":"concert","title":"itest","date":"2026-12-31T20:00","venue":"Arena","currency":"EUR",
+"categories":[{"id":"all","name":"All","price":10,"color":"#5b6fd6"}],
+"rules":[{"category":"all","section":"Floor"},{"category":"all","section":"A"},{"category":"all","section":"B"},
+{"category":"all","section":"C"},{"category":"all","section":"D"},{"category":"all","section":"E"},
+{"category":"all","section":"F"},{"category":"all","section":"G"},{"category":"all","section":"H"}],
+"state":"'"$1"'"}' | IN=1 as ops.token event -file:- >/dev/null
 }
 office() {
     podman rm -f x2-tix-itest >/dev/null 2>&1 || true
@@ -58,7 +78,7 @@ office() {
 sold() {
     local n="$1" c=""
     for i in $(seq 60); do
-        c=$(cli count 2>&1 || true)
+        c=$(cli count -event:itest 2>&1 || true)
         grep -q "seats sold: $n " <<<"$c" && { echo "$c"; return 0; }
         sleep 1
     done
@@ -82,21 +102,33 @@ bash $d/tix-init.sh x2-itest $d | sed 's/^/itest: /'
 office
 echo "itest: the box office runs"
 
-cli reset >/dev/null
-cli sim -nmsg:600 -rate:300 -client:bot >/dev/null
+event on_sale
+echo "itest: the operator put the event on sale"
+cli sim -event:itest -nmsg:600 -rate:300 -client:bot >/dev/null
 sold 600 | sed 's/^/itest: after the rush: /'
 
-cli crash >/dev/null
+podman kill -s KILL x2-tix-itest >/dev/null
 code=$(timeout 30 podman wait x2-tix-itest || echo timeout)
-[ "$code" = 137 ] || fail "the box office did not die by SIGKILL on the crash: $code"
-echo "itest: the crash killed the box office (exit 137)"
-cli sim -nmsg:600 -rate:600 -client:late >/dev/null
+[ "$code" = 137 ] || fail "the box office did not die by SIGKILL: $code"
+echo "itest: SIGKILL killed the box office (exit 137)"
+cli sim -event:itest -nmsg:600 -rate:600 -client:late >/dev/null
 office
 grep -q "nsold:600" <<<"$(podman logs x2-tix-itest 2>&1 | grep tix.resume)" || fail "the restart did not resume with 600 sold"
 echo "itest: the restart resumed with 600 sold"
 
 c=$(sold 1000)
-echo "itest: final: $c"
-[ "$c" = "seats sold: 1000  sold twice: 0  refused: 200  resets: 1" ] || fail "the count is not 1000 sold, none twice, 200 refused"
+echo "itest: after the restart: $c"
+[ "$c" = "event: itest  seats sold: 1000  sold twice: 0  refused: 200  revenue: 10000" ] || fail "the count is not 1000 sold, none twice, 200 refused"
+
+event paused
+sleep 2
+cli sim -event:itest -nmsg:10 -rate:100 -client:paused >/dev/null
+for i in $(seq 30); do
+    c=$(cli count -event:itest 2>&1 || true)
+    grep -q "refused: 210 " <<<"$c" && break
+    sleep 1
+done
+echo "itest: after the pause: $c"
+[ "$c" = "event: itest  seats sold: 1000  sold twice: 0  refused: 210  revenue: 10000" ] || fail "the paused sale is not 10 more refused"
 echo "itest: PASS"
 EOF

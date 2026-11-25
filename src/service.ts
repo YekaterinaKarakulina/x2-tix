@@ -1,173 +1,114 @@
-// Copyright (C) 2026 AlgoX2 Corp
+// The box office as the buyers' page knows it, and the page as one of its buyers.
 //
-// License: Apache
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
+// The page reads the catalog (/public/tix/catalog) and follows the event the address names
+// (?event=<id>), or the first event on sale.  A buyer asks for a seat by writing a BuyMsg
+// (tixmsg.ts) to /public/tix/req: the event, a seat number or 0 for the best free seat, and the
+// buyer's account.  The box office (office/) reads the requests in the order the stream holds
+// them, sells each seat to the first request that names it free, and writes one SoldMsg per
+// request to /public/tix/reply: the seat sold with its category and price, or ok:N with the
+// reason.
 //
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// From x2 ts/samp_tix/src/service.ts (SDK 0.2.1).
-//
+// The page reads every reply from the first and follows the tail, so it draws the whole hall
+// however late it opens, and takes the replies of its event alone.  It counts the sales itself:
+// a seat that two replies sell counts as sold twice, which the box office promises never
+// happens.  Its requests and their answers it keeps by nonce.
 
-// The box office as the page knows it, and the page as one of its buyers.
-//
-// A buyer asks for a seat by writing a request (tixmsg.ts) to /public/tix/req:
-// a seat number, or 0 for the best free seat, the buyer's name and a nonce.
-// The box office (office/) reads the requests in the order the stream holds them and sells
-// each seat to the first request that names it free.  It writes one
-// reply per request to /public/tix/reply: the seat sold, or
-// ok:N with seat 0 when the seat is taken or the hall is sold out.
-//
-// The page reads every reply from the first and follows the tail, so it draws
-// the whole hall however late it opens.  It counts the sales itself: a seat
-// that two replies sell is a seat sold twice, which the box office promises
-// never happens, and the page shows the count so a watcher can check.  The page
-// picks its own replies out by its name and nonce.  A reset, which the box
-// office echoes among the replies as a new sale opens, empties the hall and
-// the counts, so the page shows the sale since the last reset.
-//
-// The page runs on the JavaScript event loop.  Its fields change only in its
-// listener on the Client and in its calls, and each listener notifies the view
-// through onChange.
-import { CrashOf, CrashRecord, ReplyOf, ReqRecord, ResetOf, ResetRecord, type ReplyMsg } from './tixmsg'
 import { Client, EndText, FetchFlags, MessagesOf, openWriter, readStream, ReopenedError, TAIL, type ClientEvent, type Refusal, type StreamRead, type Writer } from './x2'
+import { BuyRecord, EventOf, SoldOf, type Reason } from './tixmsg'
+import type { Event } from './model'
 
 export const REQ_PATH = '/public/tix/req'
 export const REPLY_PATH = '/public/tix/reply'
-export const CTL_PATH = '/public/tix/ctl'
-// how long the page waits after a refused open before it asks again
+export const CATALOG_PATH = '/public/tix/catalog'
+// how long the page waits before it asks again for a stream that did not open
 const RETRY_MS = 3000
-// how long a request waits for its reply before the page says the box office is down
+// how long a request of the page may wait for its reply before the page says so
 const TIMEOUT_MS = 5000
-// the most highlights the page keeps for the view to draw
+// the most highlights the page keeps for its next frame
 const MAX_FLASH = 200
-// the name prefix of a buyer on this page; any other buyer is a robot
+// the account a page buys under starts so; any other buyer counts as another fan's
 export const FAN_PREFIX = 'fan-'
 
-// A seat drawn with a short highlight: SOLD when a reply sold it, CLASH when a
-// reply refused a request for it.  AT is when the page read the reply, in ms of
-// the page's clock.
+// A highlight of a seat: a sale, or a request a reply refused.
 export interface Flash {
   seat: number
   kind: 'sold' | 'clash'
   at: number
 }
 
-// The answer to one request of this page: the seat it asked for (WANT, 0 for
-// the best free seat), the SEAT it got, 0 when refused, and whether it got one.
+// The answer to a request of this page.
 export interface Result {
   want: number
   seat: number
   ok: boolean
+  reason: Reason
+  category: string
+  price: number
   at: number
 }
 
-// A record of the replies, as onReply hands it on.
-export type ReplyEvent = { kind: 'reply'; msg: ReplyMsg } | { kind: 'reset' } | { kind: 'crash' }
+// What the replies record of one event: each sold seat's buyer, and the counts.
+interface Tally {
+  owner: Map<number, string>
+  nreply: number
+  nrefused: number
+  ndouble: number // replies that sold a seat a reply had already sold
+}
+
+const NO_TALLY: Tally = { owner: new Map(), nreply: 0, nrefused: 0, ndouble: 0 }
 
 export type ServiceStatus = 'connecting' | 'waiting' | 'live' | 'offline' | 'failed'
 
 // The URL of the gateway that serves this page: the page's own origin, at
-// /.well-known/x2, which the dev server or x2ui's nginx relays.
+// /.well-known/x2, which the dev server or Caddy relays.
 export function SameOriginGw(): string {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/.well-known/x2`
 }
 
-// The record frame of the request of CLIENT with NONCE for SEAT.
-function RequestRecord(seat: number, client: string, nonce: bigint): Uint8Array {
-  return ReqRecord({ nonce, seat, client })
-}
-
 export class Service {
   readonly client: Client
-  // the name this page buys under, which its replies name back
+  // the account this page buys under, which its replies name back
   readonly name = `${FAN_PREFIX}${Math.random().toString(36).slice(2, 7)}`
-  owner = new Map<number, string>() // each sold seat's buyer
-  nreply = 0
-  nrefused = 0
-  ndouble = 0 // replies that sold a seat a reply had already sold
+  // the event the address names, '' for the first event on sale
+  readonly wanted: string
+  events = new Map<string, Event>() // the catalog's latest version of each event
+  event: Event | null = null // the event the page follows
+  #sales = new Map<string, Tally>() // what the replies record, by event, whether followed or not
   waiting = new Map<bigint, { want: number; sent: number }>() // this page's requests, by nonce
   results: Result[] = [] // this page's answers, newest first
   flashes: Flash[] = []
   status: ServiceStatus = 'connecting'
   why = ''
   #writer: Writer | null = null
-  #reply: StreamRead | null = null
+  #reads: { read: StreamRead; take: (payload: Uint8Array, pos: bigint) => void }[] = []
   #joining = false
   #liveFrom = TAIL // the reply stream's eof when the read opened; below it is the past
   #nonce = BigInt(Date.now()) * 1000n
   #listeners: Array<() => void> = []
-  #replyListeners: Array<(ev: ReplyEvent, pos: bigint, live: boolean) => void> = []
-  // operator mode: the page signs in with an operator's token and may write resets
-  readonly operator: boolean
-  ctlReady = false // the control stream is open for writing
-  ctlWhy = '' // why the control stream did not open, for the operator to read
-  #ctl: Writer | null = null
 
-  // The page's view of the box office, on a Client that dials the gateway GW.  With TOKEN the
-  // page signs in as the operator that token names, and opens the control stream as well.
-  constructor(gw: string = SameOriginGw(), token = '') {
-    this.operator = token !== ''
-    this.client = new Client({ gw, hb: true, ...(token ? { token } : {}) })
+  // The page's view of the box office, on a Client that dials the gateway GW, following the
+  // event WANTED, or the first event on sale when WANTED is ''.
+  constructor(gw: string = SameOriginGw(), wanted = '') {
+    this.wanted = wanted
+    this.client = new Client({ gw, hb: true })
     this.client.on((ev) => this.#event(ev))
   }
 
-  // Call FN with each record of the replies as the page reads it: a reply, a reset's echo or a
-  // crash's, its position, and whether it arrived live.  Returns the call that stops it.
-  onReply(fn: (ev: ReplyEvent, pos: bigint, live: boolean) => void): () => void {
-    this.#replyListeners = [...this.#replyListeners, fn]
-    return () => {
-      this.#replyListeners = this.#replyListeners.filter((l) => l !== fn)
-    }
+  // What the replies record of the event the page follows.
+  get owner(): Map<number, string> {
+    return this.#tally().owner
   }
-
-  // Open a new sale: write a reset to the control stream, which the box office frees every seat
-  // on and echoes among the replies.  Rejects when the page is no operator's or the stream
-  // did not open for writing.
-  async reset(): Promise<bigint> {
-    if (!this.#ctl) {
-      throw new Error(this.ctlWhy || 'the control stream is not open for writing')
-    }
-    const nonce = this.#nonce++
-    await this.#ctl.publish([ResetRecord({ nonce, client: 'ops' })])
-    return nonce
+  get nreply(): number {
+    return this.#tally().nreply
   }
-
-  // Crash the box office, for the demo: write a crash to the control stream.  The box office
-  // echoes it among the replies and kills itself; systemd starts it again.
-  async crash(): Promise<bigint> {
-    if (!this.#ctl) {
-      throw new Error(this.ctlWhy || 'the control stream is not open for writing')
-    }
-    const nonce = this.#nonce++
-    await this.#ctl.publish([CrashRecord({ nonce, client: 'ops' })])
-    return nonce
+  get nrefused(): number {
+    return this.#tally().nrefused
   }
-
-  // Send N robots for the best free seat, RATE a second, named CLIENT followed by their number;
-  // each request goes on the request stream as a fan's does.  Calls SENT after each one, and
-  // stops early when SIGNAL aborts.  Settles with the number sent.
-  async robots(n: number, rate: number, client: string, sent: (i: number) => void, signal: AbortSignal): Promise<number> {
-    let ret = 0
-    const start = Date.now()
-    while (ret < n && !signal.aborted && this.#writer) {
-      const nonce = BigInt(ret + 1)
-      await this.#writer.publish([ReqRecord({ nonce, seat: 0, client: `${client}${ret + 1}` })])
-      ret++
-      sent(ret)
-      const due = start + (ret * 1000) / rate - Date.now()
-      if (due > 0) {
-        await new Promise((r) => setTimeout(r, due))
-      }
-    }
-    return ret
+  get ndouble(): number {
+    return this.#tally().ndouble
+  }
+  #tally(): Tally {
+    return (this.event && this.#sales.get(this.event.id)) || NO_TALLY
   }
 
   // Call FN after every change of the fields.  Returns the call that stops it.
@@ -178,19 +119,19 @@ export class Service {
     }
   }
 
-  // Dial the gateway.  The first login opens the requests for writing and
-  // reads the replies.
+  // Dial the gateway.  The first login opens the requests for writing and reads the catalog
+  // and the replies.
   start() {
     this.client.start()
   }
 
-  // Ask the box office for SEAT, or for the best free seat when SEAT is 0.
-  // The reply arrives on the reply stream, and the page takes it from there.
+  // Ask the box office for SEAT of the event, or for the best free seat when SEAT is 0.  The
+  // reply arrives on the reply stream, and the page takes it from there.
   buy(seat: number) {
-    if (this.#writer) {
+    if (this.#writer && this.event) {
       const nonce = this.#nonce++
       this.waiting.set(nonce, { want: seat, sent: Date.now() })
-      this.#publish([RequestRecord(seat, this.name, nonce)])
+      this.#publish([BuyRecord({ nonce, event: this.event.id, seat, category: '', account: this.name })])
       this.#notify()
     }
   }
@@ -212,9 +153,9 @@ export class Service {
     return [...this.owner].filter(([, who]) => who === this.name).map(([seat]) => seat).sort((a, b) => a - b)
   }
 
-  // Publish RECORDS on the requests.  After a lost connection the writer
-  // reopens the stream and refuses the next publish with ReopenedError, so
-  // publish the records again at the reopen's eof.
+  // Publish RECORDS on the requests.  After a lost connection the writer reopens the stream
+  // and refuses the next publish with ReopenedError, so publish the records again at the
+  // reopen's eof.
   #publish(records: Uint8Array[]) {
     this.#writer
       ?.publish(records)
@@ -229,12 +170,16 @@ export class Service {
     } else if (ev.kind === 'authok' && this.status === 'offline') {
       this.status = 'live'
       this.#notify()
-    } else if (ev.kind === 'records' && this.#replySid(ev.rid) !== null) {
-      const now = Date.now()
-      for (const m of MessagesOf(ev, this.#replySid(ev.rid))) {
-        this.#take(m.payload, m.pos, now)
+    } else if (ev.kind === 'records') {
+      // readStream records a fetch's request id as it makes the fetch, before any of its records
+      for (const { read, take } of this.#reads) {
+        for (const [sid, rid] of read.fetches) {
+          if (rid === ev.rid) {
+            for (const m of MessagesOf(ev, sid)) take(m.payload, m.pos)
+            this.#notify()
+          }
+        }
       }
-      this.#notify()
     } else if (ev.kind === 'disconnected' && this.status === 'live') {
       this.status = 'offline'
       this.#notify()
@@ -243,20 +188,8 @@ export class Service {
     }
   }
 
-  // The stream id of the reply stream when RID is its fetch, or null.
-  #replySid(rid: bigint): bigint | null {
-    let ret: bigint | null = null
-    for (const [sid, fetch] of this.#reply?.fetches ?? []) {
-      if (fetch === rid) {
-        ret = sid
-      }
-    }
-    return ret
-  }
-
-  // Join, and when the gateway refuses an open, as it does for a stream that
-  // does not exist yet, wait RETRY_MS and ask again.  scripts/setup.sh makes
-  // the streams, and anyone may write the requests.
+  // Join, and when the gateway refuses an open, as it does for a stream that does not exist
+  // yet, wait RETRY_MS and ask again.  scripts/setup.sh makes the streams.
   #tryJoin() {
     this.#join().catch((e) => {
       if (this.status !== 'failed') {
@@ -268,44 +201,49 @@ export class Service {
     })
   }
 
-  // Open the requests for writing, and read the replies from the first,
-  // following the tail.  The reply stream's eof at the open divides its past
-  // from the replies that arrive live.  A refused read fails the page at once,
-  // inside readStream, and the failure stands.
-  async #join() {
-    this.#writer = await openWriter(this.client, REQ_PATH, 'lane')
-    this.#reply = readStream(
+  // Read stream NAME from its first record on, following the tail, handing each record to TAKE.
+  // OPENED hears the stream's eof when the read opened.
+  #follow(name: string, take: (payload: Uint8Array, pos: bigint) => void, opened: (eof: bigint) => void = () => {}) {
+    const read = readStream(
       this.client,
-      REPLY_PATH,
+      name,
       (o) => {
-        this.#liveFrom = o.eof
+        opened(o.eof)
         return [o.beg, TAIL]
       },
       new FetchFlags(),
-      (ref: Refusal) => this.#fail(`the client refused the read, why ${ref.why}`),
+      (ref: Refusal) => this.#fail(`the client refused the read of ${name}, why ${ref.why}`),
     )
+    this.#reads.push({ read, take })
+  }
+
+  // Open the requests for writing, and read the catalog and the replies from the first,
+  // following the tail.  The reply stream's eof at the open divides its past from the replies
+  // that arrive live.  A refused read fails the page at once, and the failure stands.
+  async #join() {
+    this.#writer = await openWriter(this.client, REQ_PATH, 'lane')
+    this.#follow(CATALOG_PATH, (p) => this.#takeEvent(p))
+    this.#follow(REPLY_PATH, (p, pos) => this.#takeReply(p, pos, Date.now()), (eof) => (this.#liveFrom = eof))
     if (this.status !== 'failed') {
       this.status = 'live'
       this.why = ''
       this.#notify()
     }
-    if (this.operator && !this.#ctl) {
-      openWriter(this.client, CTL_PATH, 'lane')
-        .then((w) => {
-          this.#ctl = w
-          this.ctlReady = true
-          this.ctlWhy = ''
-          this.#notify()
-        })
-        .catch((e) => {
-          this.ctlWhy = `the control stream did not open for writing: ${e instanceof Error ? e.message : e}`
-          this.#notify()
-        })
+  }
+
+  // Take a version of an event from the catalog.  The page follows the event the address
+  // names, or else the first on sale it meets.
+  #takeEvent(payload: Uint8Array) {
+    const ev = EventOf(payload)?.event
+    if (!ev) return
+    this.events.set(ev.id, ev)
+    if (this.event?.id === ev.id || (!this.event && (this.wanted ? ev.id === this.wanted : ev.state === 'on_sale'))) {
+      this.event = ev
     }
   }
 
-  // Highlight SEAT as KIND at NOW, keeping only the newest MAX_FLASH, since a
-  // hidden tab draws no frame to take them.
+  // Highlight SEAT as KIND at NOW, keeping only the newest MAX_FLASH, since a hidden tab draws
+  // no frame to take them.
   #flash(seat: number, kind: Flash['kind'], now: number) {
     this.flashes.push({ seat, kind, at: now })
     if (this.flashes.length > MAX_FLASH) {
@@ -313,45 +251,32 @@ export class Service {
     }
   }
 
-  // Take one record of the replies, PAYLOAD, at position POS, read at NOW.  A
-  // reset empties the hall and the counts.  A record that is neither, such as a
-  // time marker, is passed over.  Only a reply at or past the open's eof
-  // highlights its seat: the past draws the hall without a burst of flashes.
-  #take(payload: Uint8Array, pos: bigint, now: number) {
-    const live = pos >= this.#liveFrom
-    const msg = ReplyOf(payload)
-    const ev: ReplyEvent | null = msg ? { kind: 'reply', msg } : ResetOf(payload) ? { kind: 'reset' } : CrashOf(payload) ? { kind: 'crash' } : null
-    if (ev) {
-      for (const fn of this.#replyListeners) {
-        fn(ev, pos, live)
-      }
+  // Take one record of the replies, PAYLOAD, at position POS, read at NOW, into the tally of its
+  // event; the catalog may name the event after its replies arrive.  A record that is no reply
+  // is passed over.  Only a reply of the followed event at or past the open's eof highlights its
+  // seat: the past draws the hall without a burst of flashes.
+  #takeReply(payload: Uint8Array, pos: bigint, now: number) {
+    const msg = SoldOf(payload)
+    if (!msg) return
+    let t = this.#sales.get(msg.event)
+    if (!t) {
+      t = { owner: new Map(), nreply: 0, nrefused: 0, ndouble: 0 }
+      this.#sales.set(msg.event, t)
     }
-    if (ResetOf(payload)) {
-      this.owner = new Map()
-      this.nreply = 0
-      this.nrefused = 0
-      this.ndouble = 0
-      this.results = []
-      this.flashes = []
-    } else if (msg) {
-      this.nreply++
-      if (msg.ok && this.owner.has(msg.seat)) {
-        this.ndouble++
-      } else if (msg.ok) {
-        this.owner.set(msg.seat, msg.client)
-        if (live) {
-          this.#flash(msg.seat, 'sold', now)
-        }
-      } else {
-        this.nrefused++
-        if (live && msg.want > 0) {
-          this.#flash(msg.want, 'clash', now)
-        }
-      }
-      if (msg.client === this.name && this.waiting.has(msg.nonce)) {
-        this.waiting.delete(msg.nonce)
-        this.results.unshift({ want: msg.want, seat: msg.seat, ok: msg.ok, at: now })
-      }
+    const live = pos >= this.#liveFrom && msg.event === this.event?.id
+    t.nreply++
+    if (msg.ok && t.owner.has(msg.seat)) {
+      t.ndouble++
+    } else if (msg.ok) {
+      t.owner.set(msg.seat, msg.account)
+      if (live) this.#flash(msg.seat, 'sold', now)
+    } else {
+      t.nrefused++
+      if (live && msg.want > 0) this.#flash(msg.want, 'clash', now)
+    }
+    if (msg.account === this.name && this.waiting.has(msg.nonce)) {
+      this.waiting.delete(msg.nonce)
+      this.results.unshift({ want: msg.want, seat: msg.seat, ok: msg.ok, reason: msg.reason, category: msg.category, price: msg.price, at: now })
     }
   }
 

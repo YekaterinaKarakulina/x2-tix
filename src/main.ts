@@ -16,35 +16,16 @@
 // From x2 ts/samp_tix/src/main.ts (SDK 0.2.1).
 //
 
-// The page: a fan at the box office of the concert, and the hall it draws.
+// The buyers' page: the hall of one event, as a buyer at its box office sees it.
 //
-// Opened at #op=<token>, the page is the operator's: it keeps the token in the tab's session
-// storage, removes it from the address bar, signs in with it, and shows the operator's panel
-// (operator.ts) beside the hall.  Any other page is a viewer's, which signs in as anon.
-//
-// window.service holds the client, so the browser's console can read what the
-// page knows: the sold seats, the counts and this page's requests.
-import { OperatorPanel } from './operator'
+// ?event=<id> names the event; without it the page follows the first event on sale in the
+// catalog.  window.service holds the client, so the browser's console can read what the page
+// knows: the events, the sold seats, the counts and this page's requests.
 import { SameOriginGw, Service } from './service'
 import { HallView } from './view'
 import './style.css'
 
-const OP_KEY = 'x2tix.op'
-const hash = /^#op=(.+)$/.exec(location.hash)
-if (hash) {
-  sessionStorage.setItem(OP_KEY, decodeURIComponent(hash[1]))
-  history.replaceState(null, '', location.pathname + location.search)
-}
-const token = sessionStorage.getItem(OP_KEY) ?? ''
-
-const service = new Service(SameOriginGw(), token)
+const service = new Service(SameOriginGw(), new URLSearchParams(location.search).get('event') ?? '')
 new HallView(document.getElementById('app')!, service)
-if (service.operator) {
-  document.body.classList.add('op')
-  const aside = document.createElement('aside')
-  aside.className = 'ops'
-  document.body.append(aside)
-  new OperatorPanel(aside, service)
-}
 ;(window as unknown as { service: Service }).service = service
 service.start()

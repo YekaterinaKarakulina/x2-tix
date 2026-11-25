@@ -1,9 +1,9 @@
 # The x2-tix box office, /etc/systemd/system/x2-tix.service.  It runs boxoffice serve in a
 # node container on the host's network, where X2's console relay listens on 127.0.0.1:3000.
 # The box office exits on any failure and recovers from the reply stream when systemd starts
-# it again, so Restart=always is its crash handling.  --init runs node under a small init, since
-# the kernel keeps a pid namespace's first process from a signal it has no handler for, its own
-# SIGKILL among them: a crash the operator asks for (boxoffice crash) would not kill it.
+# it again, so Restart=always is its crash handling.  --init runs node under a small init: the
+# kernel keeps a pid namespace's first process from any signal it has no handler for, so node
+# as that process would ignore the SIGTERM of a stop, and the stop would wait out its timeout.
 [Unit]
 Description=x2-tix box office
 Wants=x2.service

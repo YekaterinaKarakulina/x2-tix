@@ -1,0 +1,28 @@
+{
+  "id": "nova",
+  "kind": "concert",
+  "title": "NOVA",
+  "date": "2026-12-31T20:00",
+  "venue": "The Arena",
+  "currency": "EUR",
+  "categories": [
+    { "id": "vip", "name": "VIP", "price": 180, "color": "#ffc83d" },
+    { "id": "floor", "name": "Floor", "price": 110, "color": "#ff7ac6" },
+    { "id": "side-front", "name": "Side stands, front", "price": 80, "color": "#2fc9a8" },
+    { "id": "side", "name": "Side stands", "price": 60, "color": "#5b6fd6" },
+    { "id": "back", "name": "Back stands", "price": 40, "color": "#8a90ad" }
+  ],
+  "rules": [
+    { "category": "vip", "section": "Floor", "rows": [1, 3] },
+    { "category": "floor", "section": "Floor" },
+    { "category": "side-front", "section": "A" },
+    { "category": "side-front", "section": "H" },
+    { "category": "side", "section": "B" },
+    { "category": "side", "section": "G" },
+    { "category": "back", "section": "C" },
+    { "category": "back", "section": "D" },
+    { "category": "back", "section": "E" },
+    { "category": "back", "section": "F" }
+  ],
+  "state": "on_sale"
+}

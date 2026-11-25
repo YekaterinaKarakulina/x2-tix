@@ -1,84 +1,66 @@
-## x2-tix - a concert box office that sells each seat once, on X2
+## x2-tix - a box office on X2 that sells each seat once
 
-x2-tix is the hall page of the Tickets demo of [X2](https://github.com/algox2/x2sdk)
-as an app of its own.  A fan opens the page, clicks a seat, and the page writes a
-request to the X2 stream `/public/tix/req`.  The box office (`office/`), a TypeScript
-program on the X2 client, reads the requests in stream order, sells each seat to the
-first request that names it free, and writes one reply per request to
-`/public/tix/reply`.  The page reads the replies and colors each seat by who holds
-it.  Two fans who click one seat at once get one seat and one refusal, since the
-stream puts one request first.
+x2-tix sells tickets to events (a concert, a match) in a hall of 1000 seats, on
+[X2](https://github.com/algox2/x2sdk) streams.  An operator writes each event to the catalog:
+its price categories, which seats fall in each, and whether the sale is open.  A buyer opens the
+event's page, clicks a seat or asks for the best free one, and the page writes a request.  The
+box office (`office/`) reads the requests in stream order, sells each seat to the first request
+that names it free at its category's price, and writes one answer per request.  Two buyers who
+reach for one seat at once get one seat and one refusal, since the stream puts one request first.
 
-Live: https://tix.2-29-187-39.sslip.io
+Live: https://tix.2-29-187-39.sslip.io (the event on sale; `?event=<id>` names one)
 
-![The hall after 600 robots rushed for the best free seat: it fills from the stage outward](docs/hall-desktop.png)
+![A buyer takes the best free seat of NOVA: floor, row 1, at the VIP price](docs/hall.png)
 
-A fan presses Best free seat and gets the free seat nearest the stage, in yellow;
-the counters show 601 seats sold and none sold twice:
+Next: the admin page (events, price categories on the seat map, the sale's buttons, the
+dashboard from `/public/tix/stats`), then the buyers' site, then accounts and limits against bots.
 
-![A fan buys the best free seat](docs/hall-buy.png)
+### Streams
 
-<img src="docs/hall-mobile.png" width="260" alt="The hall on a phone; a seat another fan bought shows in green">
+| Stream                | Written by       | Holds                                                         |
+|-----------------------|------------------|---------------------------------------------------------------|
+| `/public/tix/catalog` | ops (the admin)  | each version of an event, whole (`EventMsg`)                  |
+| `/public/tix/req`     | buyers           | a request: event, seat or 0 for the best free one, account    |
+| `/public/tix/reply`   | tix (box office) | one answer per request: seat, category, price, or the reason  |
+| `/public/tix/stats`   | tix (box office) | each event's counts, each second: sold, capacity, revenue     |
 
-### Operator mode
-
-The operator opens the hall at the link `ssh root@2.29.187.39 tix oplink` prints,
-`https://tix.<domain>/#op=<token>`.  The page signs in as the X2 user `ops`, which may
-write resets and crashes to the control stream and nothing else a viewer may not, keeps the
-token in the tab and removes it from the address bar.  Beside the hall it shows the demo and
-a console with each step's command and every reply the box office writes.  Play runs six
-steps: reset the hall; 600 robots rush for the best free seat; crash the box office; 600
-more robots ask while it is down; systemd restarts it, it recovers from its replies and
-answers the waiting requests; count the sale: 1000 seats sold, none twice.  Viewers on the
-plain link watch the same hall and may buy seats meanwhile; Leave operator mode forgets the
-token.
-
-- A crash is a record on the control stream.  The box office echoes it among the replies,
-  waits until the stream holds the echo, and kills itself with SIGKILL; the restart reads
-  the echo and passes over that crash.  The demo checks that no reply comes after the
-  crash, so a box office that did not go down fails the step.
-
-![The operator's page after Play: six steps done, the hall sold out, none twice](docs/operator.png)
-
-### Layout
-
-| Path                 | What it holds                                                      |
-|----------------------|--------------------------------------------------------------------|
-| `src/`               | the hall page, `operator.ts` (demo, console), `tixmsg.ts` messages |
-| `vendor/x2sdk/`      | the X2 TypeScript client; `VERSION` pins its image and protocol    |
-| `src/x2.ts`          | the app's one door to the SDK: no other file imports `vendor/`     |
-| `office/`            | the box office: `hall.ts` decides and recovers, `main.ts` runs it  |
-| `scripts/setup.sh`   | prepares a server from a fresh Ubuntu: X2, Caddy, streams, units   |
-| `scripts/deploy.sh`  | checks, builds and publishes the page and the box office           |
-| `scripts/sdk-update.sh` | moves the app to another SDK image: vendor, pin, protocol       |
-| `scripts/itest.sh`   | plays the whole sale on a separate X2 of an image: the upgrade gate |
-| `deploy/`            | units `x2`, `x2-tix`, their scripts, `tix-init.sh`, Caddyfile, `tix` |
-| `scripts/shot.mjs`   | screenshots the live page in headless Chrome once it connects      |
-| `docs/`              | the screenshots this README shows                                  |
-
-- `vendor/x2sdk/` holds the files of the image's `ts/lib_x2cli` and `ts/gen` that `src/x2.ts`
-  imports, and the files they import; the SDK has no npm package yet.
-- `src/tixmsg.ts` holds the app's messages (request, reply, reset), which the SDK no longer
-  carries.  Their wire layout is that of 0.2.1's `ams.SampTix*`, so the streams' records
-  read the same; `office/hall.test.ts` checks the bytes.
-- The page dials X2 at its own origin, `/.well-known/x2`, so the page and the relay
-  share one host name.
+- `src/model.ts` defines an event: kind, title, date, venue, currency, price categories, rules
+  that put a section (and optionally a range of its rows) into a category, and the sale state:
+  draft, on_sale, paused, closed.  A seat no rule covers is not for sale.
+- `src/tixmsg.ts` defines the messages: an 8-byte header and a JSON body of a fixed key order
+  and version; `office/hall.test.ts` holds their bytes.  The streams also hold the records of
+  the app's first version (binary, types 2041 to 2045), which no reader takes now.
 
 ### The box office
 
 The reply stream is the box office's record of what it did, in order.  A box office that
-starts reads it to its eof and holds the hall it records: a reset frees every seat, a
-reply with ok:Y sells its seat.  It then reads the request and control streams from their
-start, passes over each request the replies answered and each reset they echo, and decides
-every later input live.  It exits on any failure, a lost connection among them, and systemd
-starts it again; a crash between a decision and its reply leaves no reply, so the restart
-decides that input again, and no seat sells twice.  `office/hall.test.ts` checks a crash
-after every prefix of the replies.
+starts reads it to its eof and holds every seat sold, reads the catalog to its eof, then reads
+the request stream from its start: it passes over each request the replies answered, in order,
+and decides every later one live.  It exits on any failure, a lost connection among them, and
+systemd starts it again; a crash between a decision and its reply leaves no reply, so the
+restart decides that request again, and no seat sells twice.  `office/hall.test.ts` checks a
+crash after every prefix of the replies, with two events, state changes and a price change
+among the requests.
 
-- A reset counts only from `/public/tix/ctl`, which the X2 user `tix` alone writes; anyone
-  writes requests.  The box office signs in as `tix` with the token in `/etc/x2-tix/token`.
+- A price change applies to the requests after it; a seat sold keeps the price it sold for.
 - At start the box office reads the request stream from its first record, a read that grows
   with every sale; a checkpoint of the read positions would bound it.
+
+### Layout
+
+| Path                    | What it holds                                                    |
+|-------------------------|------------------------------------------------------------------|
+| `src/`                  | the buyers' page; `model.ts`, `tixmsg.ts`, `hall.ts` (seat map)  |
+| `src/x2.ts`             | the app's one door to the SDK: no other file imports `vendor/`   |
+| `office/`               | the box office: `hall.ts` decides and recovers, `main.ts` runs it |
+| `vendor/x2sdk/`         | the X2 TypeScript client; `VERSION` pins its image and protocol  |
+| `examples/`             | events to write to the catalog: `nova.json`                      |
+| `scripts/setup.sh`      | prepares a server from a fresh Ubuntu: X2, Caddy, streams, units |
+| `scripts/deploy.sh`     | checks, builds and publishes the page and the box office         |
+| `scripts/itest.sh`      | plays a whole sale on a separate X2 of an image: the upgrade gate |
+| `scripts/sdk-update.sh` | moves the app to another SDK image: vendor, pin, protocol        |
+| `scripts/shot.mjs`      | screenshots a live page in headless Chrome once it connects      |
+| `deploy/`               | units `x2`, `x2-tix`, their scripts, `tix-init.sh`, Caddyfile, `tix` |
 
 ### Upgrading the SDK
 
@@ -90,9 +72,10 @@ so and names `scripts/sdk-update.sh`).  The app guards an upgrade so:
 1. `scripts/sdk-update.sh ghcr.io/algox2/x2sdk:<version>` pins the image by digest, reads its
    protocol, replaces `vendor/x2sdk` and writes `vendor/x2sdk/VERSION`, then typechecks and
    runs the unit tests.  Only `src/x2.ts` imports the SDK, so an API that moved changes it alone.
-2. `scripts/itest.sh` starts an X2 of the new image beside the live one, and plays the whole
-   sale against it with this checkout's box office: rush, crash, queue, restart, 1000 sold,
-   none twice.
+2. `scripts/itest.sh` starts an X2 of the new image beside the live one, and plays a whole
+   sale against it with this checkout's box office: an event on sale, 600 robots, SIGKILL of
+   the box office, 600 more while it is down, the restart, 1000 sold none twice, a pause.  It
+   passes only on the line `itest: PASS`.
 3. Then commit, `scripts/setup.sh` (it runs the image `VERSION` pins) and `scripts/deploy.sh`.
 
 - The app's messages are its own (`src/tixmsg.ts`), so the SDK dropping or changing its
@@ -105,13 +88,12 @@ so and names `scripts/sdk-update.sh`).  The app guards an upgrade so:
 
 ### The server
 
-One Hetzner CPX32 (4 vCPU, 8 GB, Ubuntu 24.04) runs `ghcr.io/algox2/x2sdk:0.2.1` in
-podman as the systemd service `x2` (`deploy/x2.service`, `x2-run.sh`, `x2-entry.sh`).  The
-podman volume `x2temp` holds the instance directory, and the container starts X2 with
-`x2sup -temp -reusefs`, so streams survive a restart and a reboot.  The box office runs in
-a `node:24-slim` container as the systemd service `x2-tix`.  X2 listens on
-`127.0.0.1:3000` alone; Caddy serves the console at https://2-29-187-39.sslip.io and the
-page at https://tix.2-29-187-39.sslip.io.
+One Hetzner CPX32 (4 vCPU, 8 GB, Ubuntu 24.04) runs the pinned x2sdk image in podman as the
+systemd service `x2` (`deploy/x2.service`, `x2-run.sh`, `x2-entry.sh`).  The podman volume
+`x2temp` holds the instance directory, and the container starts X2 with `x2sup -temp -reusefs`,
+so streams survive a restart and a reboot.  The box office runs in a `node:24-slim` container
+as the systemd service `x2-tix`.  X2 listens on `127.0.0.1:3000` alone; Caddy serves the
+console at https://2-29-187-39.sslip.io and the page at https://tix.2-29-187-39.sslip.io.
 
 A new server, from a fresh Ubuntu 24.04 with 8 GB:
 
@@ -119,32 +101,30 @@ A new server, from a fresh Ubuntu 24.04 with 8 GB:
 2. Log podman in to ghcr.io on it: `ssh root@<ip>`, `apt-get install -y podman`, then
    `podman login --authfile /root/.config/containers/auth.json ghcr.io -u <GitHub user>` with a
    classic token that holds `read:packages`.
-3. `X2HOST=root@<ip> scripts/setup.sh`, then `X2HOST=root@<ip> scripts/deploy.sh`.  The
-   page is then at `https://tix.<ip with dashes>.sslip.io`; X2DOMAIN names another domain.
+3. `X2HOST=root@<ip> scripts/setup.sh`, then `X2HOST=root@<ip> scripts/deploy.sh`, then
+   `ssh root@<ip> tix event < examples/nova.json`.  The page is then at
+   `https://tix.<ip with dashes>.sslip.io`; X2DOMAIN names another domain.
 
 ### Run
 
 ```bash
 pnpm install
-pnpm dev                     # http://127.0.0.1:5194, relays to the demo server
+pnpm dev                     # http://127.0.0.1:5194, relays to the live server
 TIX_GW=http://127.0.0.1:3000 pnpm dev   # relays to a local X2 instead
-pnpm test                    # the box office's decisions and recovery
-scripts/itest.sh             # the whole sale on a separate X2 of the pinned image
+pnpm test                    # the box office's decisions and recovery, the messages' bytes
+scripts/itest.sh             # a whole sale on a separate X2 of the pinned image
 scripts/setup.sh             # prepare a server; a second run changes nothing
 scripts/deploy.sh            # check, build and publish the page and the box office
-node scripts/shot.mjs https://tix.2-29-187-39.sslip.io/ docs/hall-desktop.png 1440 900
-SHOT_URL=$(ssh root@2.29.187.39 tix oplink) node scripts/shot.mjs env:SHOT_URL docs/operator.png 1600 950 3000 sel:.ops-btn.play 45000
+node scripts/shot.mjs https://tix.2-29-187-39.sslip.io/ docs/hall.png 1440 900 2500 sel:.best
 ```
 
 On the server, `tix` runs the operator's commands:
 
 ```bash
-ssh root@2.29.187.39 tix reset                   # open a new sale: every seat goes back on sale
-ssh root@2.29.187.39 tix sim -nmsg:600 -rate:60  # 600 robots for the best free seat
-ssh root@2.29.187.39 tix count                   # seats sold since the reset, and sold twice
-ssh root@2.29.187.39 tix log                     # follow the box office
-ssh root@2.29.187.39 tix oplink                  # the operator's link (holds the ops token)
-ssh root@2.29.187.39 tix crash                   # crash the box office; systemd restarts it
+ssh root@2.29.187.39 tix event < examples/nova.json    # write a version of an event (as ops)
+ssh root@2.29.187.39 tix count -event:nova             # seats sold, sold twice, refused, revenue
+ssh root@2.29.187.39 tix sim -event:nova -nmsg:100     # robots for the best free seat: load
+ssh root@2.29.187.39 tix log                           # follow the box office
 ```
 
 ### License

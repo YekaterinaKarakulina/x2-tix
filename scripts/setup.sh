@@ -34,7 +34,7 @@ if [ -z "$image" ]; then
     exit 1
 fi
 if [ $# -gt 0 ]; then
-    echo "setup.sh: takes no arguments; tix reset on the server opens a new sale" >&2
+    echo "setup.sh: takes no arguments; tix event < examples/nova.json writes an event" >&2
     exit 1
 fi
 
