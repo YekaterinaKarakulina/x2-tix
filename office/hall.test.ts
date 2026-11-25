@@ -50,7 +50,7 @@ function Ev(id: string, state: SaleState, over: Partial<Event> = {}): Event {
     ...over,
   }
 }
-const cat = (ev: Event): Input => ({ stream: 'catalog', rec: EventRecord({ by: 'ops', event: ev }) })
+const cat = (ev: Event): Input => ({ stream: 'catalog', rec: EventRecord({ by: 'ops', at: 0, event: ev }) })
 const buy = (nonce: number, event: string, seat: number, account: string, category = ''): Input =>
   ({ stream: 'req', rec: BuyRecord({ nonce: BigInt(nonce), event, seat, category, account }) })
 
@@ -190,7 +190,7 @@ test('9. each message encodes to its fixed bytes, decodes back, and an unknown v
   assert.deepEqual(BuyOf(BuyRecord(buyMsg)), buyMsg)
   assert.deepEqual(SoldOf(SoldRecord(sold)), sold)
   const ev = Ev('nova', 'on_sale')
-  assert.deepEqual(EventOf(EventRecord({ by: 'ops', event: ev })), { by: 'ops', event: ev })
+  assert.deepEqual(EventOf(EventRecord({ by: 'ops', at: 5, event: ev })), { by: 'ops', at: 5, event: ev })
   const stats = { at: 1, event: 'nova', state: 'on_sale', cap: 2, sold: 1, revenue: 9, refused: 0, requests: 1, started: 0, categories: [{ id: 'vip', cap: 2, sold: 1, revenue: 9 }] }
   assert.deepEqual(StatsOf(StatsRecord(stats)), stats)
   const later = BuyRecord(buyMsg)
@@ -202,7 +202,7 @@ test('9. each message encodes to its fixed bytes, decodes back, and an unknown v
 test('10. no file of the app but src/x2.ts imports vendor/x2sdk', () => {
   const offenders: string[] = []
   for (const dir of ['src', 'office']) {
-    for (const f of readdirSync(dir)) {
+    for (const f of readdirSync(dir, { recursive: true }) as string[]) {
       if (/\.ts$/.test(f) && `${dir}/${f}` !== 'src/x2.ts' && /from ['"][^'"]*vendor\/x2sdk/.test(readFileSync(`${dir}/${f}`, 'utf-8'))) {
         offenders.push(`${dir}/${f}`)
       }

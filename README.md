@@ -12,14 +12,39 @@ Live: https://tix.2-29-187-39.sslip.io (the event on sale; `?event=<id>` names o
 
 ![A buyer takes the best free seat of NOVA: floor, row 1, at the VIP price](docs/hall.png)
 
-Next: the admin page (events, price categories on the seat map, the sale's buttons, the
-dashboard from `/public/tix/stats`), then the buyers' site, then accounts and limits against bots.
+Next: the buyers' site (the events, prices on the seat map), then accounts and limits against
+bots.
+
+### The admin page
+
+Operators run the sale at `/admin/`, opened at the link `ssh root@<server> tix adminlink` prints;
+the link holds the token of the X2 user `ops`, the one user who writes the catalog, and the page
+keeps it in the tab.  It asks the operator's name once, for the journal.
+
+- **Events**: the list on the left; + New event starts a draft from a template of four
+  categories by distance from the stage.
+- **Edit**: the fields, the price categories (name, price, colour), and the rules that put seats
+  into them, drawn on the seat map: pick a category as the brush and click a section, or give
+  a section a range of rows in the rules table.  The page lists what is wrong before Save.
+- **Dashboard**: sold and left, revenue, sales in the last minute, each category's share, the
+  seats sold over time, and when the box office last started; and the buttons that open,
+  pause, resume and close the sale.
+- **Journal**: every version of the event, who wrote it and when, and what changed.
+
+![The dashboard of an event on sale](docs/admin-dashboard.png)
+
+![The editor of a new event: categories, rules, the seat map in their colours](docs/admin-editor.png)
+
+`scripts/admin-e2e.mjs` walks it in headless Chrome against a live server: it creates an event,
+opens the sale, buys a seat on the buyers' page, checks the dashboard's count and revenue,
+pauses and closes the sale, and checks the journal.  Its events stay in the catalog, closed;
+the page has no delete yet.
 
 ### Streams
 
 | Stream                | Written by       | Holds                                                         |
 |-----------------------|------------------|---------------------------------------------------------------|
-| `/public/tix/catalog` | ops (the admin)  | each version of an event, whole (`EventMsg`)                  |
+| `/public/tix/catalog` | ops (the admin)  | each version of an event, whole, with who and when            |
 | `/public/tix/req`     | buyers           | a request: event, seat or 0 for the best free one, account    |
 | `/public/tix/reply`   | tix (box office) | one answer per request: seat, category, price, or the reason  |
 | `/public/tix/stats`   | tix (box office) | each event's counts, each second: sold, capacity, revenue     |
@@ -51,6 +76,7 @@ among the requests.
 | Path                    | What it holds                                                    |
 |-------------------------|------------------------------------------------------------------|
 | `src/`                  | the buyers' page; `model.ts`, `tixmsg.ts`, `hall.ts` (seat map)  |
+| `src/admin/`, `admin/`  | the admin page: `service.ts` (catalog, stats, saves), `view.ts`  |
 | `src/x2.ts`             | the app's one door to the SDK: no other file imports `vendor/`   |
 | `office/`               | the box office: `hall.ts` decides and recovers, `main.ts` runs it |
 | `vendor/x2sdk/`         | the X2 TypeScript client; `VERSION` pins its image and protocol  |
@@ -60,6 +86,7 @@ among the requests.
 | `scripts/itest.sh`      | plays a whole sale on a separate X2 of an image: the upgrade gate |
 | `scripts/sdk-update.sh` | moves the app to another SDK image: vendor, pin, protocol        |
 | `scripts/shot.mjs`      | screenshots a live page in headless Chrome once it connects      |
+| `scripts/admin-e2e.mjs` | walks the admin page and a purchase in headless Chrome           |
 | `deploy/`               | units `x2`, `x2-tix`, their scripts, `tix-init.sh`, Caddyfile, `tix` |
 
 ### Upgrading the SDK
@@ -116,12 +143,15 @@ scripts/itest.sh             # a whole sale on a separate X2 of the pinned image
 scripts/setup.sh             # prepare a server; a second run changes nothing
 scripts/deploy.sh            # check, build and publish the page and the box office
 node scripts/shot.mjs https://tix.2-29-187-39.sslip.io/ docs/hall.png 1440 900 2500 sel:.best
+ADMIN_URL=$(ssh root@2.29.187.39 tix adminlink) node scripts/admin-e2e.mjs docs   # and its shots
 ```
 
 On the server, `tix` runs the operator's commands:
 
 ```bash
+ssh root@2.29.187.39 tix adminlink                     # the admin page's link (holds the ops token)
 ssh root@2.29.187.39 tix event < examples/nova.json    # write a version of an event (as ops)
+ssh root@2.29.187.39 tix state -event:nova -state:paused   # move a sale: draft, on_sale, paused, closed
 ssh root@2.29.187.39 tix count -event:nova             # seats sold, sold twice, refused, revenue
 ssh root@2.29.187.39 tix sim -event:nova -nmsg:100     # robots for the best free seat: load
 ssh root@2.29.187.39 tix log                           # follow the box office

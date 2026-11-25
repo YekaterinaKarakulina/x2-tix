@@ -1,9 +1,11 @@
 #!/bin/bash
 # The operator's box office command on the server, /usr/local/bin/tix:
 #   tix event < event.json            write a version of an event to the catalog (as ops)
+#   tix state -event:<id> -state:<s> move an event's sale: draft, on_sale, paused, closed (as ops)
 #   tix count -event:<id>             count an event's sale: seats sold, sold twice, revenue
 #   tix sim -event:<id> [-nmsg:600] [-rate:60]   robots for the best free seat: a load test
 #   tix log                           follow the box office's log
+#   tix adminlink                     print the admin page's link, which holds the ops token
 run() {
     local token="$1"
     shift
@@ -13,7 +15,9 @@ run() {
 }
 case "${1:-}" in
     log) exec journalctl -u x2-tix -f -n 50 ;;
+    adminlink) printf 'https://tix.%s/admin/#op=%s\n' "$(cat /etc/x2-tix/domain)" "$(cat /etc/x2-tix/ops.token)"; exit 0 ;;
     event) shift; run /etc/x2-tix/ops.token event -file:- "$@" ;;
+    state) run /etc/x2-tix/ops.token "$@" ;;
     count|sim) run /etc/x2-tix/token "$@" ;;
-    *) echo "usage: tix event < event.json | count -event:<id> | sim -event:<id> [-nmsg:N] [-rate:N] | log" >&2; exit 1 ;;
+    *) echo "usage: tix event < event.json | state -event:<id> -state:<s> | count -event:<id> | sim -event:<id> [-nmsg:N] [-rate:N] | log | adminlink" >&2; exit 1 ;;
 esac

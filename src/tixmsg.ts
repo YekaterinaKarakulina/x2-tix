@@ -43,6 +43,7 @@ export type Reason = 'ok' | 'taken' | 'not_for_sale' | 'sold_out' | 'not_on_sale
 
 export interface EventMsg {
   by: string // the operator who wrote this version
+  at: number // when, milliseconds since 1970; 0 in a record written before the field
   event: Event
 }
 
@@ -109,7 +110,7 @@ function JsonOf(payload: Uint8Array, type: number): Record<string, unknown> | nu
 }
 
 export function EventRecord(m: EventMsg): Uint8Array {
-  return JsonFrame(EVENT_TYPE, { v: 1, by: m.by, event: m.event })
+  return JsonFrame(EVENT_TYPE, { v: 1, by: m.by, at: m.at, event: m.event })
 }
 
 export function BuyRecord(m: BuyMsg): Uint8Array {
@@ -133,7 +134,7 @@ export function StatsRecord(m: StatsMsg): Uint8Array {
 
 export function EventOf(payload: Uint8Array): EventMsg | null {
   const b = JsonOf(payload, EVENT_TYPE)
-  return b && typeof b.by === 'string' && b.event && typeof b.event === 'object' ? { by: b.by, event: b.event as Event } : null
+  return b && typeof b.by === 'string' && b.event && typeof b.event === 'object' ? { by: b.by, at: Number(b.at ?? 0), event: b.event as Event } : null
 }
 
 export function BuyOf(payload: Uint8Array): BuyMsg | null {

@@ -13,7 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// The x2-tix build: the concert hall page of samp_tix, from x2 ts/samp_tix (SDK 0.2.1).
+// The x2-tix build: the buyers' page and the admin page.
 
 import { defineConfig } from 'vite'
 
@@ -34,6 +34,7 @@ export default defineConfig(({ command }) => {
       port: Number(process.env.TIX_PORT ?? 5194),
       proxy: { '/.well-known/x2': { target: GW, ws: true, changeOrigin: true, secure: true } },
     },
-    build: { target: 'esnext' },
+    // two pages: the buyers' (index.html) and the operators' (admin/index.html)
+    build: { target: 'esnext', rollupOptions: { input: { main: 'index.html', admin: 'admin/index.html' } } },
   }
 })

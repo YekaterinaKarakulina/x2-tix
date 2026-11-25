@@ -2,6 +2,8 @@
 //
 //   boxoffice serve                       run the box office (hall.ts) until it fails
 //   boxoffice event -file:<json> [-by:ops]  write a version of an event (src/model.ts) to the catalog
+//   boxoffice state -event:<id> -state:<s> [-by:ops]  write the event's latest version with
+//                                         sale state S: draft, on_sale, paused or closed
 //   boxoffice count -event:<id>           count an event's sale from the replies; exit 1 when a
 //                                         seat sold twice
 //   boxoffice sim -event:<id> [-nmsg:600] [-rate:60] [-client:bot] [-category:<id>]
@@ -21,7 +23,7 @@
 import { readFileSync } from 'node:fs'
 import { Client, EndText, openWriter, Reader, TAIL, type ClientEvent, type Writer } from '../src/x2'
 import { BoxOffice, Count, Replay } from './hall'
-import { Problems, type Event } from '../src/model'
+import { Problems, STATES, type Event, type SaleState } from '../src/model'
 import { BuyRecord, EventOf, EventRecord, StatsRecord } from '../src/tixmsg'
 
 const REQ = '/public/tix/req'
@@ -195,11 +197,12 @@ async function Main(argv: string[]) {
   const known: Record<string, string[]> = {
     serve: [],
     event: ['file', 'by'],
+    state: ['event', 'state', 'by'],
     count: ['event'],
     sim: ['event', 'nmsg', 'rate', 'client', 'category'],
   }
   if (!(cmd in known)) {
-    Fail('usage: boxoffice serve | event -file:<json> [-by:ops] | count -event:<id> | sim -event:<id> [-nmsg:600] [-rate:60] [-client:bot] [-category:<id>]')
+    Fail('usage: boxoffice serve | event -file:<json> [-by:ops] | state -event:<id> -state:<s> | count -event:<id> | sim -event:<id> [-nmsg:600] [-rate:60] [-client:bot] [-category:<id>]')
   }
   for (const a of args) {
     const name = /^-([a-z]+):/.exec(a)?.[1]
@@ -219,8 +222,21 @@ async function Main(argv: string[]) {
     }
     const problems = Problems(ev)
     if (problems.length) Fail(`the event ${ev.id} is not valid: ${problems.join('; ')}`)
-    await Send(CATALOG, [EventRecord({ by: Opt(args, 'by', 'ops'), event: ev })], 1)
+    await Send(CATALOG, [EventRecord({ by: Opt(args, 'by', 'ops'), at: Date.now(), event: ev })], 1)
     Log(`tix.event_sent  id:${ev.id}  state:${ev.state}`)
+  } else if (cmd === 'state') {
+    const id = Need(args, 'event')
+    const state = Need(args, 'state') as SaleState
+    if (!STATES.includes(state)) Fail(`-state is one of ${STATES.join(', ')}`)
+    const client = await Connect()
+    let ev: Event | null = null
+    for (const p of await All(new Reader(client, CATALOG, (o) => [o.beg, o.eof]))) {
+      const m = EventOf(p)
+      if (m && m.event.id === id) ev = m.event
+    }
+    if (!ev) Fail(`the catalog holds no event ${id}`)
+    await Send(CATALOG, [EventRecord({ by: Opt(args, 'by', 'ops'), at: Date.now(), event: { ...ev, state } })], 1)
+    Log(`tix.state_sent  id:${id}  state:${ev.state} -> ${state}`)
   } else if (cmd === 'count') {
     const event = Need(args, 'event')
     const client = await Connect()
