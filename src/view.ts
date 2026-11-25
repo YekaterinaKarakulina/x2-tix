@@ -13,216 +13,141 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// From x2 ts/samp_tix/src/view.ts (SDK 0.2.1).
+// Grown from x2 ts/samp_tix/src/view.ts (SDK 0.2.1).
 //
 
-// The hall as a fan sees it: the stage, every seat coloured by who holds it,
-// and the counts that show each seat sells once.
+// The buyers' page of one event: the hall with every free seat in its price category's colour,
+// the categories with their prices and seats left, the cart, and the buyer's tickets.
 //
-// A seat is free, sold to a robot, sold to a fan on some page, or sold to this
-// page.  A sale flashes the seat, and a refused request for a named seat
-// pulses it red, so two fans who reach for one seat see who was first.  A
-// click on a seat asks the box office for it.  On a narrow screen the whole
-// hall is too small to tap, so the first tap zooms into the tapped section and
-// the next one buys.
+// A click on a free seat puts it in the cart, or takes it out, up to MAX_CART seats; Buy asks
+// the box office for each seat of the cart, and the cart's place shows each answer: the seat
+// is the buyer's at its price, or someone was first.  Best seat asks for the free seat nearest
+// the stage of one category.  A seat sold to someone else turns grey, the buyer's own gold.  A
+// sale flashes its seat, and a refused request for a named seat pulses it red, so two buyers who
+// reach for one seat see who was first.  On a narrow screen the whole hall is too small to tap,
+// so the first tap zooms into the tapped section and the next one picks.
 //
-// The view redraws at most once a frame, and touches only the seats whose
-// colour changed, since a rush of robots brings thousands of replies a second.
-import { NSEAT, SEATS, SECTIONS, STAGE, SeatLabel, SeatOf, VIEW_H, VIEW_W, type Section } from './hall'
-import { FAN_PREFIX, Service, type Result } from './service'
+// The view redraws at most once a frame, and touches only the seats whose look changed, since a
+// rush brings thousands of replies a second.
+
+import { SEATS, SECTIONS, STAGE, SeatLabel, SeatOf, VIEW_H, VIEW_W, type Section } from './hall'
 import { SeatCategories, type Category, type Event } from './model'
+import type { Result, Service } from './service'
+import { WhenText } from './home'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
-// below this width a tap on the whole hall zooms into a section
-const NARROW_PX = 720
-// how long the answer to this page's last request stays on screen
-const RESULT_MS = 10000
-// how many of this page's requests the My requests list shows, newest first
-const NATTEMPT = 8
+const NARROW_PX = 720 // below this width a tap on the whole hall zooms into a section
+const MAX_CART = 6
+const ORDER_MS = 60000 // how long the answers to the last order stay in the cart's place
 
-type SeatClass = 'free' | 'robot' | 'fan' | 'mine' | 'off'
-
-// An SVG element of TAG with ATTRS.
 function Svg(tag: string, attrs: Record<string, string | number>): SVGElement {
   const ret = document.createElementNS(SVG_NS, tag)
-  for (const [k, v] of Object.entries(attrs)) {
-    ret.setAttribute(k, String(v))
-  }
+  for (const [k, v] of Object.entries(attrs)) ret.setAttribute(k, String(v))
   return ret
 }
 
-// An HTML element of TAG with class CLS and text TEXT.
-function Html(tag: string, cls: string, text = ''): HTMLElement {
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const ret = document.createElement(tag)
-  ret.className = cls
-  ret.textContent = text
+  if (cls) ret.className = cls
+  ret.append(...kids)
   return ret
 }
 
-// What a fan reads for the seat a request asked for: seat WANT, or the best free seat when 0.
-function WantText(want: number): string {
-  return want > 0 ? SeatLabel(want) : 'Best free seat'
+function Btn(text: string, cls: string, onclick: () => void): HTMLButtonElement {
+  const b = h('button', cls, text)
+  b.addEventListener('click', onclick)
+  return b
 }
 
-// What a buyer reads for a refusal of RESULT.
-function RefusalText(result: Result): string {
-  const texts: Record<string, string> = {
-    taken: `${SeatLabel(result.want)} is taken: someone was first`,
-    not_for_sale: `${WantText(result.want)} is not for sale`,
-    sold_out: 'sold out',
-    not_on_sale: 'the sale is not open',
-    no_such_event: 'no such event',
+// What a buyer reads for answer R.
+function AnswerText(r: Result, currency: string): string {
+  const what = r.want > 0 ? SeatLabel(r.want) : 'Best seat'
+  if (r.ok) return `${SeatLabel(r.seat)}: yours, ${r.price} ${currency}`
+  const why: Record<string, string> = {
+    taken: 'taken, someone was first', not_for_sale: 'not for sale', sold_out: 'sold out',
+    not_on_sale: 'the sale is not open', no_such_event: 'no such event',
   }
-  return texts[result.reason] ?? result.reason
+  return `${what}: ${why[r.reason] ?? r.reason}`
 }
 
-// What a buyer reads for the price of RESULT, in the event's CURRENCY.
-function PriceText(result: Result, currency: string): string {
-  return `${result.price} ${currency}`
+const STATE_BANNER: Record<string, string> = {
+  draft: 'This event is not on sale yet.',
+  paused: 'The sale is paused. Seats go back on sale soon.',
+  closed: 'The sale of this event is closed.',
 }
 
-// One line of the My requests list for answer RESULT: what was asked and what came back.
-function AttemptText(result: Result, currency: string): string {
-  return result.ok
-    ? `${WantText(result.want)}: yours, ${SeatLabel(result.seat)}, ${PriceText(result, currency)}`
-    : `${WantText(result.want)}: ${RefusalText(result)}`
-}
-
-// What a buyer reads for result RESULT of a request of this page.
-function ResultText(result: Result, currency: string): string {
-  return result.ok ? `Yours: ${SeatLabel(result.seat)}, ${PriceText(result, currency)}` : `${RefusalText(result)}.`
-}
-
-export class HallView {
-  readonly #service: Service
+export class EventView {
+  readonly #svc: Service
   readonly #svg: SVGSVGElement
   readonly #pulse: SVGGElement
   readonly #dots: SVGElement[] = []
-  readonly #drawn: SeatClass[] = []
+  readonly #drawn: string[] = []
   readonly #status: HTMLElement
-  readonly #artist: HTMLElement
-  readonly #venue: HTMLElement
-  #stageText: SVGElement | null = null
-  #catsOf: Event | null = null // the event version #cats holds
-  #cats: (Category | null)[] = []
-  readonly #sold: HTMLElement
-  readonly #refused: HTMLElement
-  readonly #double: HTMLElement
-  readonly #you: HTMLElement
-  readonly #result: HTMLElement
-  readonly #attempts: HTMLElement
+  readonly #title: HTMLElement
+  readonly #when: HTMLElement
+  readonly #banner: HTMLElement
+  readonly #legend: HTMLElement
+  readonly #cartBox: HTMLElement
+  readonly #mine: HTMLElement
   readonly #back: HTMLButtonElement
+  #cart: number[] = []
+  #order: { at: number; n: number } | null = null
+  #catsOf: Event | null = null
+  #cats: (Category | null)[] = []
   #zoom: Section | null = null
-  #shown: Result | null = null // the answer whose removal is scheduled
   #frame = 0
-  #tick = 0 // the timer that redraws once a second while a request waits
+  #tick = 0
 
-  // Draw the hall into ROOT and follow SERVICE.
-  constructor(root: HTMLElement, service: Service) {
-    this.#service = service
-    const head = Html('header', 'head')
-    const title = Html('div', 'title')
-    this.#artist = Html('span', 'artist', '')
-    this.#venue = Html('span', 'venue', '')
-    title.append(this.#artist, this.#venue)
-    this.#status = Html('span', 'status')
-    head.append(title, this.#status)
-
-    const counts = Html('div', 'counts')
-    this.#sold = Html('span', 'count')
-    this.#refused = Html('span', 'count')
-    this.#double = Html('span', 'count double')
-    counts.append(this.#sold, this.#refused, this.#double)
+  constructor(root: HTMLElement, svc: Service) {
+    this.#svc = svc
+    this.#status = h('span', 'status')
+    this.#title = h('span', 'artist')
+    this.#when = h('span', 'venue')
+    const home = h('a', 'home-link', '← All events')
+    home.setAttribute('href', './')
+    root.append(h('header', 'head', h('div', 'title', home, this.#title, this.#when), this.#status))
+    this.#banner = h('div', 'banner')
+    root.append(this.#banner)
 
     this.#svg = Svg('svg', { viewBox: `0 0 ${VIEW_W} ${VIEW_H}`, class: 'hall' }) as SVGSVGElement
-    this.#svg.append(this.#drawStage())
+    const stage = Svg('g', { class: 'stage' })
+    stage.append(Svg('rect', { x: STAGE.x, y: STAGE.y, width: STAGE.w, height: STAGE.h, rx: 10 }))
+    const stext = Svg('text', { x: STAGE.x + STAGE.w / 2, y: STAGE.y + STAGE.h / 2 + 8, 'text-anchor': 'middle' })
+    stext.textContent = 'STAGE'
+    stage.append(stext)
+    this.#svg.append(stage)
     for (const section of SECTIONS.values()) {
-      this.#svg.append(this.#drawSection(section))
+      const g = Svg('g', { class: 'section' })
+      g.append(Svg('rect', { x: section.x, y: section.y, width: section.w, height: section.h, rx: 6 }))
+      const t = Svg('text', { x: section.x + section.w / 2, y: section.y - 8, 'text-anchor': 'middle' })
+      t.textContent = section.name === 'Floor' ? 'FLOOR' : section.name
+      g.append(t)
+      this.#svg.append(g)
     }
     const seats = Svg('g', { class: 'seats' })
     for (const seat of SEATS) {
-      const dot = Svg('circle', { cx: seat.x, cy: seat.y, r: seat.r, class: 'seat free', 'data-seat': seat.number })
+      const dot = Svg('circle', { cx: seat.x, cy: seat.y, r: seat.r, class: 'seat', 'data-seat': seat.number })
       dot.append(Object.assign(Svg('title', {}), { textContent: SeatLabel(seat.number) }))
       this.#dots.push(dot)
-      this.#drawn.push('free')
+      this.#drawn.push('')
       seats.append(dot)
     }
     this.#svg.append(seats)
     this.#pulse = Svg('g', { class: 'pulses' }) as SVGGElement
     this.#svg.append(this.#pulse)
     this.#svg.addEventListener('click', (ev) => this.#click(ev))
+    this.#back = Btn('← Whole hall', 'back', () => this.#setZoom(null))
 
-    const foot = Html('footer', 'foot')
-    this.#back = Html('button', 'back', '← Whole hall') as HTMLButtonElement
-    this.#back.addEventListener('click', () => this.#setZoom(null))
-    this.#you = Html('div', 'you')
-    this.#result = Html('div', 'result')
-    const best = Html('button', 'best', 'Best free seat') as HTMLButtonElement
-    best.addEventListener('click', () => this.#service.buy(0))
-    const legend = Html('div', 'legend')
-    for (const [cls, text] of [
-      ['free', 'free'],
-      ['robot', 'robot'],
-      ['fan', 'fan'],
-      ['mine', 'yours'],
-    ]) {
-      const item = Html('span', 'key')
-      item.append(Html('i', `swatch ${cls}`), document.createTextNode(text))
-      legend.append(item)
-    }
-    foot.append(this.#back, best, this.#result, this.#you, legend)
-    this.#attempts = Html('section', 'attempts')
-
-    root.append(head, counts, this.#svg, foot, this.#attempts)
-    service.onChange(() => this.#schedule())
+    this.#legend = h('section', 'side-card')
+    this.#cartBox = h('section', 'side-card')
+    this.#mine = h('section', 'side-card')
+    root.append(h('div', 'buy-layout', h('div', 'hall-col', this.#svg, this.#back), h('aside', 'side', this.#legend, this.#cartBox, this.#mine)))
+    svc.onChange(() => this.#schedule())
     this.#schedule()
   }
 
-  // The stage, with the artist's name on it.
-  #drawStage(): SVGElement {
-    const ret = Svg('g', { class: 'stage' })
-    ret.append(Svg('rect', { x: STAGE.x, y: STAGE.y, width: STAGE.w, height: STAGE.h, rx: 10 }))
-    const text = Svg('text', { x: STAGE.x + STAGE.w / 2, y: STAGE.y + STAGE.h / 2 + 8, 'text-anchor': 'middle' })
-    this.#stageText = text
-    ret.append(text)
-    return ret
-  }
-
-  // The outline and the name of SECTION.
-  #drawSection(section: Section): SVGElement {
-    const ret = Svg('g', { class: 'section' })
-    ret.append(Svg('rect', { x: section.x, y: section.y, width: section.w, height: section.h, rx: 6 }))
-    const text = Svg('text', { x: section.x + section.w / 2, y: section.y - 8, 'text-anchor': 'middle' })
-    text.textContent = section.name === 'Floor' ? 'FLOOR' : section.name
-    ret.append(text)
-    return ret
-  }
-
-  // A click EV on the hall: buy the seat under it, or on a narrow screen with
-  // the whole hall shown, zoom into the section of that seat.
-  #click(ev: MouseEvent) {
-    const target = ev.target as Element
-    const number = Number(target.getAttribute?.('data-seat') ?? 0)
-    const seat = SeatOf(number)
-    if (seat && this.#zoom === null && window.innerWidth < NARROW_PX) {
-      this.#setZoom(seat.section)
-    } else if (seat) {
-      this.#service.buy(number)
-    }
-  }
-
-  // Show SECTION alone, or the whole hall when SECTION is null.
-  #setZoom(section: Section | null) {
-    this.#zoom = section
-    const pad = 24
-    const box = section ? [section.x - pad, section.y - pad * 2, section.w + pad * 2, section.h + pad * 3] : [0, 0, VIEW_W, VIEW_H]
-    this.#svg.setAttribute('viewBox', box.join(' '))
-    this.#back.style.visibility = section ? 'visible' : 'hidden'
-  }
-
-  // Redraw on the next frame, once however many changes come before it.
   #schedule() {
-    if (this.#frame === 0) {
+    if (!this.#frame) {
       this.#frame = requestAnimationFrame(() => {
         this.#frame = 0
         this.#render()
@@ -230,60 +155,92 @@ export class HallView {
     }
   }
 
-  // The colour of seat NUMBER: who holds it, if anyone, and off for a free seat not on sale.
-  #classOf(number: number): SeatClass {
-    const who = this.#service.owner.get(number)
-    let ret: SeatClass = 'free'
-    if (who === undefined && this.#cats.length > 0 && !this.#cats[number - 1]) {
-      ret = 'off'
-    } else if (who === this.#service.name) {
-      ret = 'mine'
-    } else if (who !== undefined && who.startsWith(FAN_PREFIX)) {
-      ret = 'fan'
-    } else if (who !== undefined) {
-      ret = 'robot'
-    }
-    return ret
+  #onSale(): boolean {
+    return this.#svc.event?.state === 'on_sale'
   }
 
-  // Draw the My requests list: this page's requests still waiting for an
-  // answer, then its answers, newest first, NATTEMPT of them at most.  The list
-  // hides while the page has asked nothing since the last reset.
-  #renderAttempts() {
-    const service = this.#service
-    const waiting = [...service.waiting.values()].sort((a, b) => b.sent - a.sent)
-    const items = [
-      ...waiting.map((w) => ({ text: `${WantText(w.want)}: waiting for the box office`, cls: 'wait' })),
-      ...service.results.map((r) => ({ text: AttemptText(r, service.event?.currency ?? ''), cls: r.ok ? 'ok' : 'no' })),
-    ].slice(0, NATTEMPT)
-    const list = Html('ol', 'attempt-list')
-    for (const item of items) {
-      list.append(Html('li', `attempt ${item.cls}`, item.text))
+  // A click on the hall: zoom into a section on a narrow screen, else put a free seat on sale in
+  // the cart or take it out.
+  #click(ev: MouseEvent) {
+    const number = Number((ev.target as Element).getAttribute?.('data-seat') ?? 0)
+    const seat = SeatOf(number)
+    if (!seat) return
+    if (this.#zoom === null && window.innerWidth < NARROW_PX) {
+      this.#setZoom(seat.section)
+      return
     }
-    this.#attempts.replaceChildren(Html('h2', 'attempt-title', 'My requests'), list)
-    this.#attempts.style.display = items.length > 0 ? '' : 'none'
+    const i = this.#cart.indexOf(number)
+    if (i >= 0) {
+      this.#cart.splice(i, 1)
+    } else if (this.#onSale() && this.#cats[number - 1] && !this.#svc.owner.has(number) && this.#cart.length < MAX_CART) {
+      this.#cart.push(number)
+    }
+    this.#schedule()
   }
 
-  // Bring the seats, the counts and the messages up to the service's fields.
+  #setZoom(section: Section | null) {
+    this.#zoom = section
+    const pad = 24
+    const box = section ? [section.x - pad, section.y - pad * 2, section.w + pad * 2, section.h + pad * 3] : [0, 0, VIEW_W, VIEW_H]
+    this.#svg.setAttribute('viewBox', box.join(' '))
+    this.#schedule()
+  }
+
+  #buy() {
+    if (!this.#cart.length || !this.#onSale()) return
+    this.#order = { at: Date.now(), n: this.#cart.length }
+    for (const seat of this.#cart) this.#svc.buy(seat)
+    this.#cart = []
+    this.#schedule()
+  }
+
+  #best(cat: Category) {
+    if (!this.#onSale()) return
+    this.#order = { at: Date.now(), n: 1 }
+    this.#svc.buyBest(cat.id, 1)
+    this.#schedule()
+  }
+
+  // The look of seat NUMBER: its class and fill.
+  #look(number: number): [string, string] {
+    const who = this.#svc.owner.get(number)
+    const cat = this.#cats[number - 1]
+    if (who === this.#svc.name) return ['seat mine', '']
+    if (who !== undefined) return ['seat taken', '']
+    if (!cat) return ['seat off', '']
+    return [this.#cart.includes(number) ? 'seat avail sel' : 'seat avail', cat.color]
+  }
+
   #render() {
-    const service = this.#service
-    const ev = service.event
+    const svc = this.#svc
+    const ev = svc.event
+    this.#status.textContent = svc.stalledQ() ? 'no reply yet: is the box office running?' : svc.status === 'live' ? 'live' : `${svc.status}${svc.why ? `: ${svc.why}` : ''}`
+    this.#status.className = `status ${svc.status}`
     if (ev !== this.#catsOf) {
       this.#catsOf = ev
       this.#cats = ev ? SeatCategories(ev) : []
-      this.#artist.textContent = ev ? ev.title : 'No event on sale'
-      this.#venue.textContent = ev ? `${ev.venue}, ${ev.date.replace('T', ' ')}${ev.state === 'on_sale' ? '' : `: ${ev.state.replace('_', ' ')}`}` : ''
-      if (this.#stageText) this.#stageText.textContent = ev ? `★ ${ev.title} ★` : '★ ★'
-      document.title = ev ? `${ev.title}: ${ev.venue}` : 'x2-tix'
+      this.#title.textContent = ev ? ev.title : svc.status === 'live' ? 'No such event' : 'Loading…'
+      this.#when.textContent = ev ? `${WhenText(ev)} · ${ev.venue}` : ''
+      document.title = ev ? `${ev.title}: tickets` : 'x2-tix'
+      this.#cart = this.#cart.filter((s) => this.#cats[s - 1])
     }
-    for (let i = 0; i < NSEAT; i++) {
-      const cls = this.#classOf(i + 1)
-      if (cls !== this.#drawn[i]) {
-        this.#drawn[i] = cls
-        this.#dots[i].setAttribute('class', `seat ${cls}`)
+    const banner = ev ? STATE_BANNER[ev.state] ?? '' : ''
+    this.#banner.textContent = banner
+    this.#banner.style.display = banner ? '' : 'none'
+
+    // the seats: a seat sold leaves the cart
+    this.#cart = this.#cart.filter((s) => !svc.owner.has(s))
+    for (let i = 0; i < SEATS.length; i++) {
+      const [cls, fill] = this.#look(i + 1)
+      const key = `${cls}|${fill}`
+      if (key !== this.#drawn[i]) {
+        this.#drawn[i] = key
+        this.#dots[i].setAttribute('class', cls)
+        if (fill) this.#dots[i].setAttribute('fill', fill)
+        else this.#dots[i].removeAttribute('fill')
       }
     }
-    for (const flash of service.drainFlashes()) {
+    for (const flash of svc.drainFlashes()) {
       const seat = SeatOf(flash.seat)
       if (seat) {
         const pulse = Svg('circle', { cx: seat.x, cy: seat.y, r: seat.r, class: `pulse ${flash.kind}` })
@@ -291,30 +248,80 @@ export class HallView {
         this.#pulse.append(pulse)
       }
     }
-    this.#sold.textContent = `Sold ${service.owner.size} / ${NSEAT}`
-    this.#refused.textContent = `Refused ${service.nrefused}`
-    this.#double.textContent = `Sold twice ${service.ndouble}`
-    this.#double.classList.toggle('bad', service.ndouble > 0)
-    this.#status.textContent = service.stalledQ() ? 'no reply yet: is the box office running?' : `${service.status}${service.why ? `: ${service.why}` : ''}`
-    this.#status.className = `status ${service.status}`
-    const mine = service.mySeats()
-    this.#you.textContent = `You are ${service.name}${mine.length ? `, holding ${mine.map(SeatLabel).join('; ')}` : ''}`
-    const last = service.results[0]
-    this.#result.textContent = last && Date.now() - last.at < RESULT_MS ? ResultText(last, service.event?.currency ?? '') : ''
-    this.#result.className = `result ${last?.ok ? 'ok' : 'no'}`
-    if (last && last !== this.#shown) {
-      this.#shown = last
-      setTimeout(() => this.#schedule(), RESULT_MS)
+    this.#back.style.visibility = this.#zoom ? 'visible' : 'hidden'
+    if (ev) {
+      this.#renderLegend(ev)
+      this.#renderCart(ev)
+      this.#renderMine(ev)
     }
-    this.#renderAttempts()
-    // No reply comes to redraw the page while the box office is down, so a waiting request
-    // redraws it each second until the stalled status shows.
-    if (service.waiting.size > 0 && this.#tick === 0) {
+    // no reply comes to redraw the page while the box office is down, so a waiting request
+    // redraws it each second until the stalled status shows; the order's answers too
+    if ((svc.waiting.size > 0 || this.#order) && this.#tick === 0) {
       this.#tick = window.setTimeout(() => {
         this.#tick = 0
         this.#schedule()
       }, 1000)
     }
-    this.#back.style.visibility = this.#zoom ? 'visible' : 'hidden'
+  }
+
+  #renderLegend(ev: Event) {
+    const left = new Map<string, number>()
+    this.#cats.forEach((c, i) => {
+      if (c && !this.#svc.owner.has(i + 1)) left.set(c.id, (left.get(c.id) ?? 0) + 1)
+    })
+    const sold = ev.categories.filter((c) => this.#cats.some((x) => x?.id === c.id))
+    const rows = sold.map((c) => {
+      const n = left.get(c.id) ?? 0
+      const best = Btn('Best seat', 'small', () => this.#best(c))
+      best.disabled = n === 0 || !this.#onSale()
+      const sw = h('i', 'swatch')
+      sw.style.background = c.color
+      return h('div', 'cat-row', sw, h('span', 'cat-name', c.name), h('span', 'cat-price', `${c.price} ${ev.currency}`),
+        h('span', 'cat-left', n ? `${n} left` : 'sold out'), best)
+    })
+    this.#legend.replaceChildren(h('h3', '', 'Prices'), ...rows,
+      h('div', 'keys', h('span', '', h('i', 'swatch taken'), 'sold'), h('span', '', h('i', 'swatch mine'), 'yours')))
+  }
+
+  #renderCart(ev: Event) {
+    const svc = this.#svc
+    const items = this.#cart.map((s) => {
+      const c = this.#cats[s - 1]!
+      return h('div', 'cart-row', h('span', '', SeatLabel(s)), h('span', 'dim', c.name), h('span', '', `${c.price} ${ev.currency}`),
+        Btn('✕', 'x', () => {
+          this.#cart = this.#cart.filter((x) => x !== s)
+          this.#schedule()
+        }))
+    })
+    const total = this.#cart.reduce((n, s) => n + (this.#cats[s - 1]?.price ?? 0), 0)
+    const buy = Btn(this.#cart.length ? `Buy ${this.#cart.length} for ${total} ${ev.currency}` : 'Buy', 'buy', () => this.#buy())
+    buy.disabled = !this.#cart.length || !this.#onSale()
+    const kids: (Node | string)[] = [h('h3', '', `Your selection${this.#cart.length ? ` (${this.#cart.length} of ${MAX_CART})` : ''}`)]
+    kids.push(items.length ? h('div', 'cart', ...items) : h('p', 'dim', this.#onSale() ? `Pick up to ${MAX_CART} seats on the map, or take the best seat of a category.` : 'Seats cannot be bought now.'))
+    kids.push(buy)
+    // the answers to the last order, for a minute after it
+    const order = this.#order
+    if (order && Date.now() - order.at < ORDER_MS) {
+      const answers = svc.results.filter((r) => r.at >= order.at).slice(0, order.n)
+      const waiting = Math.max(0, order.n - answers.length)
+      kids.push(h('div', 'answers', ...answers.map((r) => h('div', r.ok ? 'answer ok' : 'answer no', AnswerText(r, ev.currency))),
+        ...(waiting ? [h('div', 'answer wait', `waiting for the box office: ${waiting}`)] : [])))
+    } else if (order) {
+      this.#order = null
+    }
+    this.#cartBox.replaceChildren(...kids)
+  }
+
+  #renderMine(ev: Event) {
+    const svc = this.#svc
+    const mine = [...svc.owner].filter(([, who]) => who === svc.name).map(([s]) => s).sort((a, b) => a - b)
+    const price = svc.tally(ev.id).price
+    const total = mine.reduce((n, s) => n + (price.get(s) ?? 0), 0)
+    this.#mine.replaceChildren(h('h3', '', 'Your tickets'),
+      ...(mine.length
+        ? [...mine.map((s) => h('div', 'ticket', h('span', '', SeatLabel(s)), h('span', '', `${price.get(s) ?? '?'} ${ev.currency}`))),
+            h('div', 'ticket total', h('span', '', `${mine.length} ticket${mine.length > 1 ? 's' : ''}`), h('span', '', `${total} ${ev.currency}`))]
+        : [h('p', 'dim', 'None yet for this event.')]),
+      h('p', 'dim small', `This browser buys as ${svc.name}.`))
   }
 }

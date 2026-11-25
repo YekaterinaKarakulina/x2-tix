@@ -1,7 +1,7 @@
 // The box office as the buyers' page knows it, and the page as one of its buyers.
 //
-// The page reads the catalog (/public/tix/catalog) and follows the event the address names
-// (?event=<id>), or the first event on sale.  A buyer asks for a seat by writing a BuyMsg
+// The page reads the catalog (/public/tix/catalog): the home page lists its events, an event's
+// page (?event=<id>) follows that one.  A buyer asks for a seat by writing a BuyMsg
 // (tixmsg.ts) to /public/tix/req: the event, a seat number or 0 for the best free seat, and the
 // buyer's account.  The box office (office/) reads the requests in the order the stream holds
 // them, sells each seat to the first request that names it free, and writes one SoldMsg per
@@ -9,7 +9,8 @@
 // reason.
 //
 // The page reads every reply from the first and follows the tail, so it draws the whole hall
-// however late it opens, and takes the replies of its event alone.  It counts the sales itself:
+// however late it opens, and tallies the replies of every event, which the home page counts
+// the seats left of.  It counts the sales itself:
 // a seat that two replies sell counts as sold twice, which the box office promises never
 // happens.  Its requests and their answers it keeps by nonce.
 
@@ -48,14 +49,15 @@ export interface Result {
 }
 
 // What the replies record of one event: each sold seat's buyer, and the counts.
-interface Tally {
+export interface Tally {
   owner: Map<number, string>
+  price: Map<number, number> // what each sold seat sold for
   nreply: number
   nrefused: number
   ndouble: number // replies that sold a seat a reply had already sold
 }
 
-const NO_TALLY: Tally = { owner: new Map(), nreply: 0, nrefused: 0, ndouble: 0 }
+const NO_TALLY: Tally = { owner: new Map(), price: new Map(), nreply: 0, nrefused: 0, ndouble: 0 }
 
 export type ServiceStatus = 'connecting' | 'waiting' | 'live' | 'offline' | 'failed'
 
@@ -65,11 +67,24 @@ export function SameOriginGw(): string {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/.well-known/x2`
 }
 
+// The account this browser buys under: fan- and five letters, kept in local storage, so the
+// seats it bought stay its own across visits.  It stands in for the accounts to come; anyone may
+// write a request under any name.
+function Account(): string {
+  const key = 'x2tix.account'
+  let ret = localStorage.getItem(key) ?? ''
+  if (!/^fan-[a-z0-9]{5}$/.test(ret)) {
+    ret = `${FAN_PREFIX}${Math.random().toString(36).slice(2, 7).padEnd(5, '0')}`
+    localStorage.setItem(key, ret)
+  }
+  return ret
+}
+
 export class Service {
   readonly client: Client
   // the account this page buys under, which its replies name back
-  readonly name = `${FAN_PREFIX}${Math.random().toString(36).slice(2, 7)}`
-  // the event the address names, '' for the first event on sale
+  readonly name = Account()
+  // the event the address names; '' on the home page, which follows no one event
   readonly wanted: string
   events = new Map<string, Event>() // the catalog's latest version of each event
   event: Event | null = null // the event the page follows
@@ -92,6 +107,16 @@ export class Service {
     this.wanted = wanted
     this.client = new Client({ gw, hb: true })
     this.client.on((ev) => this.#event(ev))
+  }
+
+  // What the replies record of event ID, whether the page follows it or not.
+  tally(id: string): Tally {
+    return this.#sales.get(id) ?? NO_TALLY
+  }
+
+  // Ask for the best free seat of CATEGORY in the event, N times.
+  buyBest(category: string, n = 1) {
+    for (let i = 0; i < n; i++) this.#request(0, category)
   }
 
   // What the replies record of the event the page follows.
@@ -128,10 +153,14 @@ export class Service {
   // Ask the box office for SEAT of the event, or for the best free seat when SEAT is 0.  The
   // reply arrives on the reply stream, and the page takes it from there.
   buy(seat: number) {
+    this.#request(seat, '')
+  }
+
+  #request(seat: number, category: string) {
     if (this.#writer && this.event) {
       const nonce = this.#nonce++
       this.waiting.set(nonce, { want: seat, sent: Date.now() })
-      this.#publish([BuyRecord({ nonce, event: this.event.id, seat, category: '', account: this.name })])
+      this.#publish([BuyRecord({ nonce, event: this.event.id, seat, category, account: this.name })])
       this.#notify()
     }
   }
@@ -237,7 +266,7 @@ export class Service {
     const ev = EventOf(payload)?.event
     if (!ev) return
     this.events.set(ev.id, ev)
-    if (this.event?.id === ev.id || (!this.event && (this.wanted ? ev.id === this.wanted : ev.state === 'on_sale'))) {
+    if (this.wanted && ev.id === this.wanted) {
       this.event = ev
     }
   }
@@ -260,7 +289,7 @@ export class Service {
     if (!msg) return
     let t = this.#sales.get(msg.event)
     if (!t) {
-      t = { owner: new Map(), nreply: 0, nrefused: 0, ndouble: 0 }
+      t = { owner: new Map(), price: new Map(), nreply: 0, nrefused: 0, ndouble: 0 }
       this.#sales.set(msg.event, t)
     }
     const live = pos >= this.#liveFrom && msg.event === this.event?.id
@@ -269,6 +298,7 @@ export class Service {
       t.ndouble++
     } else if (msg.ok) {
       t.owner.set(msg.seat, msg.account)
+      t.price.set(msg.seat, msg.price)
       if (live) this.#flash(msg.seat, 'sold', now)
     } else {
       t.nrefused++

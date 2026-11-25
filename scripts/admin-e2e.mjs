@@ -13,10 +13,7 @@
 // It writes screenshots of the dashboard and the editor to the shots dir when one is given, and
 // exits 1 on the first step that fails.  The event stays in the catalog, closed.
 
-import { spawn } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import path from 'node:path'
+import { Browser } from './cdp.mjs'
 
 const admin = process.env.ADMIN_URL
 const shots = process.argv[2] ?? ''
@@ -26,70 +23,12 @@ if (!admin || !/#op=/.test(admin)) {
 }
 const base = admin.replace(/\/admin\/#op=.*$/, '/')
 const id = `test-${Date.now().toString(36)}`
+const { send, js, until, click, fill, fail, navigate, close, shot: shotTo } = await Browser('admin-e2e')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-const port = 9300 + Math.floor(Math.random() * 500)
-const chrome = spawn('google-chrome', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
-  `--remote-debugging-port=${port}`, `--user-data-dir=${mkdtempSync(path.join(tmpdir(), 'x2tix-e2e-'))}`, '--window-size=1500,1000', 'about:blank'],
-  { stdio: 'ignore' })
-const fail = (why) => {
-  console.error(`admin-e2e: FAIL: ${why}`)
-  chrome.kill()
-  process.exit(1)
-}
-
-let target = null
-for (let i = 0; i < 50 && !target; i++) {
-  await sleep(200)
-  try {
-    target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page')
-  } catch {}
-}
-if (!target) fail('chrome did not start')
-const ws = new WebSocket(target.webSocketDebuggerUrl)
-await new Promise((r) => ws.addEventListener('open', r, { once: true }))
-let seq = 0
-const pending = new Map()
-const send = (method, params = {}) => new Promise((r) => {
-  const id = ++seq
-  pending.set(id, r)
-  ws.send(JSON.stringify({ id, method, params }))
-})
-ws.addEventListener('message', (ev) => {
-  const msg = JSON.parse(ev.data)
-  if (msg.id && pending.has(msg.id)) {
-    pending.get(msg.id)(msg)
-    pending.delete(msg.id)
-  } else if (msg.method === 'Page.javascriptDialogOpening') {
-    send('Page.handleJavaScriptDialog', { accept: true })
-  }
-})
-const js = async (expr) => {
-  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })
-  if (r.result?.exceptionDetails) fail(`page error in ${expr.slice(0, 60)}: ${r.result.exceptionDetails.text}`)
-  return r.result?.result?.value
-}
-// Wait up to MS for EXPR to be true in the page, else fail with WHAT.
-const until = async (expr, what, ms = 20000) => {
-  for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(200)) {
-    if (await js(expr)) return
-  }
-  fail(`${what} (waited ${ms / 1000} s for ${expr})`)
-}
-// Click the button whose text starts with TEXT.
-const click = (text) => js(`(() => { const b = [...document.querySelectorAll('button, li, a')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)})); if (!b) return false; b.click(); return true })()`)
-// Set the input under the field labelled LABEL to VALUE.
-const fill = (label, value) => js(`(() => { const f = [...document.querySelectorAll('label.field')].find((l) => l.querySelector('span').textContent === ${JSON.stringify(label)}); const i = f && f.querySelector('input'); if (!i) return false; i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
-const shot = async (name) => {
-  if (!shots) return
-  const r = await send('Page.captureScreenshot', { format: 'png' })
-  writeFileSync(path.join(shots, name), Buffer.from(r.result.data, 'base64'))
-}
+const shot = (name) => shotTo(shots, name)
 const step = (n, text) => console.log(`admin-e2e: ${n}. ${text}`)
 
-await send('Page.enable')
-await send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 1000, deviceScaleFactor: 2, mobile: false })
-await send('Page.navigate', { url: admin.replace(/#op=([^&]+)$/, '#op=$1&by=e2e') })
+await navigate(admin.replace(/#op=([^&]+)$/, '#op=$1&by=e2e'))
 await until(`document.querySelector('.status')?.textContent === 'live'`, 'the admin page did not go live')
 step(1, 'the admin page is live')
 
@@ -107,13 +46,14 @@ if (!(await click('▶ Open sale'))) fail('no Open sale button')
 await until(`document.querySelector('.ev-head .badge')?.textContent === 'On sale'`, 'the sale did not open')
 step(3, 'the sale is open')
 
-await send('Page.navigate', { url: `${base}?event=${id}` })
+await navigate(`${base}?event=${id}`)
 await until(`document.querySelector('.status')?.textContent === 'live' && document.querySelector('.artist')?.textContent === 'E2E check ${id}'`, 'the buyers’ page did not show the event')
-await js(`document.querySelector('.best').click()`)
-await until(`/Yours: Floor, row 1, seat 1, 180 EUR/.test(document.querySelector('.result')?.textContent ?? '')`, 'the buyer did not get Floor, row 1, seat 1 at 180 EUR')
+await until(`[...document.querySelectorAll('.cat-row')].some((r) => r.textContent.startsWith('VIP') && !r.querySelector('button').disabled)`, 'the buyers\u2019 page shows no VIP seats to buy')
+await js(`[...document.querySelectorAll('.cat-row')].find((r) => r.textContent.startsWith('VIP')).querySelector('button').click()`)
+await until(`[...document.querySelectorAll('.answer.ok')].some((a) => a.textContent === 'Floor, row 1, seat 1: yours, 180 EUR')`, 'the buyer did not get Floor, row 1, seat 1 at 180 EUR')
 step(4, 'the buyer bought Floor, row 1, seat 1 for 180 EUR')
 
-await send('Page.navigate', { url: `${base}admin/` })
+await navigate(`${base}admin/`)
 await until(`document.querySelector('.status')?.textContent === 'live'`, 'the admin page did not come back live')
 await until(`[...document.querySelectorAll('.events li')].some((li) => li.textContent.startsWith('E2E check ${id}'))`, 'the event is not in the list')
 if (!(await click(`E2E check ${id}`))) fail('the event in the list did not take a click')
@@ -137,6 +77,5 @@ await until(`document.querySelectorAll('.journal tr').length === 5 && [...docume
 step(6, 'paused, closed; the journal lists four versions by e2e')
 
 console.log('admin-e2e: PASS')
-ws.close()
-chrome.kill()
+close()
 process.exit(0)

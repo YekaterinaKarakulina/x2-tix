@@ -8,12 +8,29 @@ box office (`office/`) reads the requests in stream order, sells each seat to th
 that names it free at its category's price, and writes one answer per request.  Two buyers who
 reach for one seat at once get one seat and one refusal, since the stream puts one request first.
 
-Live: https://tix.2-29-187-39.sslip.io (the event on sale; `?event=<id>` names one)
+Live: https://tix.2-29-187-39.sslip.io
 
-![A buyer takes the best free seat of NOVA: floor, row 1, at the VIP price](docs/hall.png)
+### The buyers' site
 
-Next: the buyers' site (the events, prices on the seat map), then accounts and limits against
-bots.
+- **Home** (`/`): a card for each event on sale or paused, soonest first: kind, title, date,
+  venue, the lowest price with free seats, and the seats left.
+- **An event** (`/?event=<id>`): the hall with every free seat in its price category's colour,
+  sold seats grey and the buyer's own gold; the prices with the seats left in each and a Best
+  seat button; a cart of up to 6 seats picked on the map, with the total and Buy; each answer
+  of the box office (yours at the price, or taken: someone was first); and the buyer's tickets.
+- The browser buys under an account it keeps in local storage (`fan-` and five letters), so
+  its tickets stay its own across visits.  Anyone may write a request under any name: accounts
+  with a sign-in, and limits per account, come next.
+
+![The home page: the events on sale](docs/home.png)
+
+![NOVA's hall: each free seat in its price's colour, the prices, the cart, the tickets](docs/hall.png)
+
+`scripts/buyer-e2e.mjs` walks the site in headless Chrome: the home page's card, two seats in
+the cart and bought, the best VIP seat, the tickets and their total, a reload that keeps them,
+and the seats left on the home page.
+
+Next: accounts and limits against bots.
 
 ### The admin page
 
@@ -75,7 +92,8 @@ among the requests.
 
 | Path                    | What it holds                                                    |
 |-------------------------|------------------------------------------------------------------|
-| `src/`                  | the buyers' page; `model.ts`, `tixmsg.ts`, `hall.ts` (seat map)  |
+| `src/`                  | the buyers' site: `home.ts`, `view.ts` (an event), `service.ts`; |
+|                         | `model.ts`, `tixmsg.ts`, `hall.ts` (the seat map)                |
 | `src/admin/`, `admin/`  | the admin page: `service.ts` (catalog, stats, saves), `view.ts`  |
 | `src/x2.ts`             | the app's one door to the SDK: no other file imports `vendor/`   |
 | `office/`               | the box office: `hall.ts` decides and recovers, `main.ts` runs it |
@@ -87,6 +105,7 @@ among the requests.
 | `scripts/sdk-update.sh` | moves the app to another SDK image: vendor, pin, protocol        |
 | `scripts/shot.mjs`      | screenshots a live page in headless Chrome once it connects      |
 | `scripts/admin-e2e.mjs` | walks the admin page and a purchase in headless Chrome           |
+| `scripts/buyer-e2e.mjs` | walks the buyers' site in headless Chrome; `cdp.mjs` drives it   |
 | `deploy/`               | units `x2`, `x2-tix`, their scripts, `tix-init.sh`, Caddyfile, `tix` |
 
 ### Upgrading the SDK
@@ -142,7 +161,8 @@ pnpm test                    # the box office's decisions and recovery, the mess
 scripts/itest.sh             # a whole sale on a separate X2 of the pinned image
 scripts/setup.sh             # prepare a server; a second run changes nothing
 scripts/deploy.sh            # check, build and publish the page and the box office
-node scripts/shot.mjs https://tix.2-29-187-39.sslip.io/ docs/hall.png 1440 900 2500 sel:.best
+node scripts/shot.mjs "https://tix.2-29-187-39.sslip.io/?event=nova" docs/hall.png 1440 900 2500
+node scripts/buyer-e2e.mjs https://tix.2-29-187-39.sslip.io/ <event on sale, nothing sold> docs
 ADMIN_URL=$(ssh root@2.29.187.39 tix adminlink) node scripts/admin-e2e.mjs docs   # and its shots
 ```
 

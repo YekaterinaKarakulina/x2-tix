@@ -16,16 +16,21 @@
 // From x2 ts/samp_tix/src/main.ts (SDK 0.2.1).
 //
 
-// The buyers' page: the hall of one event, as a buyer at its box office sees it.
-//
-// ?event=<id> names the event; without it the page follows the first event on sale in the
-// catalog.  window.service holds the client, so the browser's console can read what the page
-// knows: the events, the sold seats, the counts and this page's requests.
+// The buyers' site: the home page lists the events on sale (home.ts); ?event=<id> opens an
+// event's page, its hall with prices, the cart and the buyer's tickets (view.ts).
+// window.service holds the client, so the browser's console can read what the page knows.
 import { SameOriginGw, Service } from './service'
-import { HallView } from './view'
+import { HomeView } from './home'
+import { EventView } from './view'
 import './style.css'
 
-const service = new Service(SameOriginGw(), new URLSearchParams(location.search).get('event') ?? '')
-new HallView(document.getElementById('app')!, service)
+const event = new URLSearchParams(location.search).get('event') ?? ''
+const service = new Service(SameOriginGw(), event)
+const root = document.getElementById('app')!
+if (event) {
+  new EventView(root, service)
+} else {
+  new HomeView(root, service)
+}
 ;(window as unknown as { service: Service }).service = service
 service.start()
