@@ -145,6 +145,17 @@ so streams survive a restart and a reboot.  The box office runs in a `node:24-sl
 as the systemd service `x2-tix`.  X2 listens on `127.0.0.1:3000` alone; Caddy serves the
 console at https://2-29-187-39.sslip.io and the page at https://tix.2-29-187-39.sslip.io.
 
+**Known issue: the live X2 does not stop.**  On the live instance, a SIGTERM reaches
+`x2-entry.sh`, `x2sup -stop` signals the supervisor, which ends the sessions of every user but
+root ("only root logs in below multiuser"), but its nodes never exit; after the unit's 60 s
+podman kills X2, which the next start recovers from (`-reusefs`).  `x2sup -stop` itself returns
+0 at once without waiting.  A probe X2 of the same image stops in a second in each case tried
+on 2026-12-08: fresh, from a volume with `-reusefs`, after a SIGKILL, with the box office
+connected, and with the box office coming back every 3 s.  So the cause lies in the live
+instance's history, not yet found.  Meanwhile needrestart restarts neither unit, and a stop logs
+its timing (`journalctl -u x2 | grep x2-entry`).  WARNING: a hand-run `x2sup -stop` on the live
+X2 leaves it below multiuser, and the box office cannot sign in until `systemctl restart x2`.
+
 A new server, from a fresh Ubuntu 24.04 with 8 GB:
 
 1. Let its firewall admit TCP 22, 80 and 443, and add your ssh key for root.
