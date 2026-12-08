@@ -1,8 +1,8 @@
 ## x2-tix - a box office on X2 that sells each seat once
 
-x2-tix sells tickets to events (a concert, a match) in a hall of 1000 seats, on
-[X2](https://github.com/algox2/x2sdk) streams.  An operator writes each event to the catalog:
-its price categories, which seats fall in each, and whether the sale is open.  A buyer opens the
+x2-tix sells tickets to events (a concert, a match), each in its own hall of up to 5000 seats,
+on [X2](https://github.com/algox2/x2sdk) streams.  An operator writes each event to the catalog:
+its hall, its price categories, which seats fall in each, and whether the sale is open.  A buyer opens the
 event's page, picks seats or asks for the best free one, and the front (`front/`) writes a
 request to hold them for ten minutes while the buyer pays.  The
 box office (`office/`) reads the requests in stream order, sells each seat to the first request
@@ -127,8 +127,8 @@ keeps it in the tab.  It asks the operator's name once, for the journal.
   before Save.
 - **Layout**: each event has its own hall (`src/layout.ts`): sections nearest the stage first,
   each with a name, a place (front, left, right, back), rows and seats in a row, up to 5000 seats.
-  Start from a preset (Arena 1000, Club 300, Theatre 978, Stadium 3200) or from another event's
-  hall, then change it.  Seats number in the layout's order, so the best free seat is the one
+  Start from a preset (Arena 1000, Club 300, Theatre 978, Stadium 3200) or from the hall of another
+  event out of the archive, then change it.  Seats number in the layout's order, so the best free seat is the one
   nearest the stage.  The layout holds from the first version out of draft: the box office
   passes over a later one, so a seat number never moves under a ticket sold.  An event written
   before layouts sells in the Arena of `src/hall.ts`.
