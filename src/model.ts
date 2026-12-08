@@ -40,6 +40,7 @@ export interface Event {
   categories: Category[]
   rules: Rule[]
   state: SaleState
+  archived?: boolean // hidden from the admin's list and from buyers; a closed event or a draft alone
 }
 
 // The category of SEAT in event EV, or null when the seat is not for sale.
@@ -87,5 +88,6 @@ export function Problems(ev: Event): string[] {
     }
   }
   if (ev.state === 'on_sale' && SeatCategories(ev).every((c) => c === null)) ret.push('an event on sale needs seats on sale: give a section a category')
+  if (ev.archived && ev.state !== 'closed' && ev.state !== 'draft') ret.push('only a closed event or a draft goes to the archive: close the sale first')
   return ret
 }

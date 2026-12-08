@@ -169,6 +169,11 @@ body {
   border-color: var(--accent);
 }
 
+.badge.archived {
+  color: var(--dim);
+  border-style: dashed;
+}
+
 .badge.closed {
   color: var(--warn);
   border-color: var(--warn);

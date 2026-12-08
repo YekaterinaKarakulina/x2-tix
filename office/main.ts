@@ -2,8 +2,9 @@
 //
 //   boxoffice serve                       run the box office (hall.ts) until it fails
 //   boxoffice event -file:<json> [-by:ops]  write a version of an event (src/model.ts) to the catalog
-//   boxoffice state -event:<id> -state:<s> [-by:ops]  write the event's latest version with
-//                                         sale state S: draft, on_sale, paused or closed
+//   boxoffice state -event:<id> [-state:<s>] [-archived:Y|N] [-by:ops]  write the event's latest
+//                                         version with sale state S (draft, on_sale, paused,
+//                                         closed), in the archive or out of it
 //   boxoffice count -event:<id>           count an event's sale from the replies; exit 1 when a
 //                                         seat sold twice
 //   boxoffice sim -event:<id> [-nmsg:600] [-rate:60] [-client:bot] [-category:<id>]
@@ -197,12 +198,12 @@ async function Main(argv: string[]) {
   const known: Record<string, string[]> = {
     serve: [],
     event: ['file', 'by'],
-    state: ['event', 'state', 'by'],
+    state: ['event', 'state', 'archived', 'by'],
     count: ['event'],
     sim: ['event', 'nmsg', 'rate', 'client', 'category'],
   }
   if (!(cmd in known)) {
-    Fail('usage: boxoffice serve | event -file:<json> [-by:ops] | state -event:<id> -state:<s> | count -event:<id> | sim -event:<id> [-nmsg:600] [-rate:60] [-client:bot] [-category:<id>]')
+    Fail('usage: boxoffice serve | event -file:<json> [-by:ops] | state -event:<id> [-state:<s>] [-archived:Y|N] | count -event:<id> | sim -event:<id> [-nmsg:600] [-rate:60] [-client:bot] [-category:<id>]')
   }
   for (const a of args) {
     const name = /^-([a-z]+):/.exec(a)?.[1]
@@ -226,8 +227,11 @@ async function Main(argv: string[]) {
     Log(`tix.event_sent  id:${ev.id}  state:${ev.state}`)
   } else if (cmd === 'state') {
     const id = Need(args, 'event')
-    const state = Need(args, 'state') as SaleState
-    if (!STATES.includes(state)) Fail(`-state is one of ${STATES.join(', ')}`)
+    const stateArg = Opt(args, 'state', '') as SaleState | ''
+    const archivedArg = Opt(args, 'archived', '')
+    if (!stateArg && !archivedArg) Fail('state needs -state, -archived or both')
+    if (stateArg && !STATES.includes(stateArg)) Fail(`-state is one of ${STATES.join(', ')}`)
+    if (archivedArg && archivedArg !== 'Y' && archivedArg !== 'N') Fail('-archived is Y or N')
     const client = await Connect()
     let ev: Event | null = null
     for (const p of await All(new Reader(client, CATALOG, (o) => [o.beg, o.eof]))) {
@@ -235,8 +239,11 @@ async function Main(argv: string[]) {
       if (m && m.event.id === id) ev = m.event
     }
     if (!ev) Fail(`the catalog holds no event ${id}`)
-    await Send(CATALOG, [EventRecord({ by: Opt(args, 'by', 'ops'), at: Date.now(), event: { ...ev, state } })], 1)
-    Log(`tix.state_sent  id:${id}  state:${ev.state} -> ${state}`)
+    const next: Event = { ...ev, state: stateArg || ev.state, archived: archivedArg ? archivedArg === 'Y' : ev.archived }
+    const problems = Problems(next)
+    if (problems.length) Fail(`event ${id}: ${problems.join('; ')}`)
+    await Send(CATALOG, [EventRecord({ by: Opt(args, 'by', 'ops'), at: Date.now(), event: next })], 1)
+    Log(`tix.state_sent  id:${id}  state:${ev.state} -> ${next.state}  archived:${next.archived ? 'Y' : 'N'}`)
   } else if (cmd === 'count') {
     const event = Need(args, 'event')
     const client = await Connect()

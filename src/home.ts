@@ -1,9 +1,10 @@
 // The buyers' home page: the events they can buy seats for, soonest first.
 //
-// It lists each event on sale, and each paused one, which will sell again; a draft or a closed
-// sale it leaves out.  A card gives the event's kind, title, date and venue, the lowest price
-// of a category with free seats, and the seats left, which the page counts from the catalog
-// and the replies (service.ts).  A card leads to the event's page.
+// It lists each event on sale, and each paused one, which will sell again; a draft, a closed
+// sale and an event the operator archived it leaves out.  A card gives the event's kind,
+// title, date and venue, the lowest price of a category with free seats, and the seats left,
+// which the page counts from the catalog and the replies (service.ts).  A card leads to the
+// event's page.
 
 import { SeatCategories, type Event } from './model'
 import type { Service } from './service'
@@ -74,7 +75,7 @@ export class HomeView {
     const svc = this.#svc
     this.#status.textContent = svc.status === 'live' ? 'live' : `${svc.status}${svc.why ? `: ${svc.why}` : ''}`
     this.#status.className = `status ${svc.status}`
-    const events = [...svc.events.values()].filter((e) => e.state === 'on_sale' || e.state === 'paused').sort((a, b) => a.date.localeCompare(b.date))
+    const events = [...svc.events.values()].filter((e) => !e.archived && (e.state === 'on_sale' || e.state === 'paused')).sort((a, b) => a.date.localeCompare(b.date))
     if (!events.length) {
       this.#list.replaceChildren(h('p', 'empty', svc.status === 'live' ? 'No events on sale right now.' : 'Loading the events…'))
       return

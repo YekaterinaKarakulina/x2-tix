@@ -10,8 +10,9 @@
 // 4. The buyers' page of the event buys the best free seat: Floor, row 1, at the VIP price.
 // 5. The dashboard counts 1 of 1000 sold and the revenue of that seat.
 // 6. Pause, then Close sale: the journal lists four versions by e2e.
+// 7. Archive: a fresh admin page lists the event no more, and its archive does.
 // It writes screenshots of the dashboard and the editor to the shots dir when one is given, and
-// exits 1 on the first step that fails.  The event stays in the catalog, closed.
+// exits 1 on the first step that fails.  The event stays in the catalog, closed and archived.
 
 import { Browser } from './cdp.mjs'
 
@@ -75,6 +76,18 @@ await until(`document.querySelector('.ev-head .badge')?.textContent === 'Closed'
 if (!(await click('Journal'))) fail('no Journal tab')
 await until(`document.querySelectorAll('.journal tr').length === 5 && [...document.querySelectorAll('.journal tr')].slice(1).every((r) => r.children[1].textContent === 'e2e')`, 'the journal does not list four versions by e2e')
 step(6, 'paused, closed; the journal lists four versions by e2e')
+
+if (!(await click('Dashboard'))) fail('no Dashboard tab')
+await until(`[...document.querySelectorAll('button')].some((b) => b.textContent === 'Archive')`, 'the dashboard of a closed event shows no Archive button')
+if (!(await click('Archive'))) fail('no Archive button')
+await until(`[...document.querySelectorAll('.events li')].some((li) => li.textContent.startsWith('E2E check ${id}') && li.querySelector('.badge').textContent === 'Archived')`, 'the event did not go to the archive')
+await navigate(`${base}admin/`)
+await until(`document.querySelector('.status')?.textContent === 'live' && document.querySelectorAll('.events li').length > 0`, 'the admin page did not come back with its list')
+await until(`![...document.querySelectorAll('.events li')].some((li) => li.textContent.startsWith('E2E check ${id}'))`, 'the list still shows the archived event')
+await until(`[...document.querySelectorAll('button')].some((b) => b.textContent.startsWith('Show the archive'))`, 'the list offers no Show the archive')
+if (!(await click('Show the archive'))) fail('no Show the archive button')
+await until(`[...document.querySelectorAll('.events li')].some((li) => li.textContent.startsWith('E2E check ${id}'))`, 'the archive does not show the event')
+step(7, 'archived: the list hides it, the archive shows it')
 
 console.log('admin-e2e: PASS')
 close()

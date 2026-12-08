@@ -47,6 +47,8 @@ keeps it in the tab.  It asks the operator's name once, for the journal.
   seats sold over time, and when the box office last started; and the buttons that open,
   pause, resume and close the sale.
 - **Journal**: every version of the event, who wrote it and when, and what changed.
+- **Archive**: a closed event or a draft goes to the archive, which hides it from the list and
+  from buyers; Show the archive lists it again, and Restore brings it back.
 
 ![The dashboard of an event on sale](docs/admin-dashboard.png)
 
@@ -54,8 +56,7 @@ keeps it in the tab.  It asks the operator's name once, for the journal.
 
 `scripts/admin-e2e.mjs` walks it in headless Chrome against a live server: it creates an event,
 opens the sale, buys a seat on the buyers' page, checks the dashboard's count and revenue,
-pauses and closes the sale, and checks the journal.  Its events stay in the catalog, closed;
-the page has no delete yet.
+pauses and closes the sale, checks the journal, and archives its event.
 
 ### Streams
 
@@ -128,6 +129,9 @@ so and names `scripts/sdk-update.sh`).  The app guards an upgrade so:
   message types leaves the streams' records readable.
 - The X2 server promises nothing about reading an instance an older server wrote; a server of
   a new image may start from an empty instance.
+- Unattended upgrades run needrestart, which lists `x2` and `x2-tix` after a library they use
+  moved but restarts neither (`deploy/needrestart-x2.conf`): on the live instance X2 does not
+  stop within its unit's 60 s, and podman then kills it.  Restart them by hand.
 - The server pulls from ghcr.io with the login in `/root/.config/containers/auth.json`
   (`podman login --authfile /root/.config/containers/auth.json ghcr.io`); podman's default
   file lives in `/run`, which a reboot empties.
@@ -172,6 +176,7 @@ On the server, `tix` runs the operator's commands:
 ssh root@2.29.187.39 tix adminlink                     # the admin page's link (holds the ops token)
 ssh root@2.29.187.39 tix event < examples/nova.json    # write a version of an event (as ops)
 ssh root@2.29.187.39 tix state -event:nova -state:paused   # move a sale: draft, on_sale, paused, closed
+ssh root@2.29.187.39 tix archive -event:<id>           # hide a closed event or a draft
 ssh root@2.29.187.39 tix count -event:nova             # seats sold, sold twice, refused, revenue
 ssh root@2.29.187.39 tix sim -event:nova -nmsg:100     # robots for the best free seat: load
 ssh root@2.29.187.39 tix log                           # follow the box office

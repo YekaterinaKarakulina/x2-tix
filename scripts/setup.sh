@@ -9,7 +9,8 @@
 #   5. the streams under /public/tix and their ACLs: anyone writes requests, only the X2 user
 #      tix writes replies, and tix and ops write resets; the users tix (the box office) and ops
 #      (the operator's page), their tokens in /etc/x2-tix/token and ops.token (mode 600, never
-#      printed); the box office's unit x2-tix and the operator command tix
+#      printed); the box office's unit x2-tix and the operator command tix; and a rule that
+#      keeps needrestart, which unattended upgrades run, from restarting x2 and x2-tix
 # scripts/deploy.sh then puts the page and the box office on the server.
 #
 # Before the first run: the server's firewall admits TCP 22, 80 and 443, and podman on the
@@ -107,6 +108,7 @@ rm -f "${TMPDIR:-/tmp}/x2-tix.Caddyfile.$$"
 # 5: the streams, the users tix and ops (deploy/tix-init.sh), the box office's unit
 scp -q deploy/tix-init.sh "$host:/opt/x2-tix/tix-init.sh"
 ssh "$host" "echo '$domain' > /etc/x2-tix/domain && bash /opt/x2-tix/tix-init.sh x2 /etc/x2-tix"
+scp -q deploy/needrestart-x2.conf "$host:/etc/needrestart/conf.d/x2-tix.conf"
 scp -q deploy/x2-tix.service "$host:/etc/systemd/system/x2-tix.service"
 scp -q deploy/tix "$host:/usr/local/bin/tix"
 ssh "$host" 'chmod +x /usr/local/bin/tix && systemctl daemon-reload && systemctl enable x2-tix 2>/dev/null'

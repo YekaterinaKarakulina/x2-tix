@@ -77,6 +77,7 @@ export class AdminView {
   #isNew = false
   #brush = ''
   #note = '' // the last save's outcome
+  #showArchive = false // the list shows the archived events too
   #frame = 0
 
   constructor(root: HTMLElement, svc: AdminService) {
@@ -150,10 +151,12 @@ export class AdminView {
 
   #renderList() {
     const svc = this.#svc
-    const items = svc.events().map((ev) => {
+    const all = svc.events()
+    const narchived = all.filter((ev) => ev.archived).length
+    const items = all.filter((ev) => this.#showArchive || !ev.archived || ev.id === this.#selected).map((ev) => {
       const s = svc.latest(ev.id)
       const li = h('li', { class: ev.id === this.#selected && !this.#isNew ? 'on' : '' },
-        h('div', { class: 'li-title' }, ev.title, h('span', { class: `badge ${ev.state}` }, stateText[ev.state])),
+        h('div', { class: 'li-title' }, ev.title, h('span', { class: `badge ${ev.archived ? 'archived' : ev.state}` }, ev.archived ? 'Archived' : stateText[ev.state])),
         h('div', { class: 'dim' }, `${ev.date.slice(0, 10)} · ${s ? `${s.sold}/${s.cap} sold` : 'no counts yet'}`))
       li.addEventListener('click', () => this.#select(ev.id))
       return li
@@ -167,7 +170,11 @@ export class AdminView {
       this.#note = ''
       this.#schedule()
     })
-    this.#list.replaceChildren(add, h('ul', {}, ...items))
+    const toggle = button(this.#showArchive ? 'Hide the archive' : `Show the archive (${narchived})`, 'ghost wide', () => {
+      this.#showArchive = !this.#showArchive
+      this.#schedule()
+    })
+    this.#list.replaceChildren(add, h('ul', {}, ...items), ...(narchived ? [toggle] : []))
   }
 
   // ---- dashboard -------------------------------------------------------------------------------
@@ -218,7 +225,13 @@ export class AdminView {
     if (ev.state === 'on_sale') b.push(button('⏸ Pause', '', go('paused')))
     if (ev.state === 'paused') b.push(button('▶ Resume', 'primary', go('on_sale')))
     if (ev.state === 'on_sale' || ev.state === 'paused') b.push(button('■ Close sale', 'danger', go('closed', `Close the sale of ${ev.title}? The box office refuses every request after it.`)))
-    if (ev.state === 'closed') b.push(button('Reopen', '', go('on_sale', `Reopen the sale of ${ev.title}?`)))
+    if (ev.state === 'closed' && !ev.archived) b.push(button('Reopen', '', go('on_sale', `Reopen the sale of ${ev.title}?`)))
+    if ((ev.state === 'closed' || ev.state === 'draft') && !ev.archived) {
+      b.push(button('Archive', 'ghost', () => {
+        if (confirm(`Archive ${ev.title}? It leaves the list and the buyers' site; the archive keeps it.`)) this.#save({ ...ev, archived: true }, 'Archived')
+      }))
+    }
+    if (ev.archived) b.push(button('Restore from archive', '', () => this.#save({ ...ev, archived: false }, 'Restored')))
     const link = h('a', { href: `../?event=${encodeURIComponent(ev.id)}`, target: '_blank', class: 'btn ghost' }, 'Buyers’ page ↗')
     return h('div', { class: 'actions' }, ...b, link, h('span', { class: 'note' }, this.#note))
   }
@@ -481,5 +494,6 @@ function Changes(a: Event | undefined, b: Event): string {
   }
   for (const o of a.categories) if (!b.categories.some((c) => c.id === o.id)) ret.push(`− category ${o.name}`)
   if (JSON.stringify(a.rules) !== JSON.stringify(b.rules)) ret.push('seats moved between categories')
+  if (!!a.archived !== !!b.archived) ret.push(b.archived ? 'archived' : 'restored from the archive')
   return ret.join('; ') || 'no change'
 }
