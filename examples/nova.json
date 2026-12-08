@@ -6,11 +6,11 @@
   "venue": "The Arena",
   "currency": "EUR",
   "categories": [
-    { "id": "vip", "name": "VIP", "price": 180, "color": "#ffc83d" },
-    { "id": "floor", "name": "Floor", "price": 110, "color": "#ff7ac6" },
-    { "id": "side-front", "name": "Side stands, front", "price": 80, "color": "#2fc9a8" },
-    { "id": "side", "name": "Side stands", "price": 60, "color": "#5b6fd6" },
-    { "id": "back", "name": "Back stands", "price": 40, "color": "#8a90ad" }
+    { "id": "vip", "name": "VIP", "price": 180, "color": "#fbbf24" },
+    { "id": "floor", "name": "Floor", "price": 110, "color": "#38bdf8" },
+    { "id": "side-front", "name": "Side stands, front", "price": 80, "color": "#34d399" },
+    { "id": "side", "name": "Side stands", "price": 60, "color": "#818cf8" },
+    { "id": "back", "name": "Back stands", "price": 40, "color": "#94a3b8" }
   ],
   "rules": [
     { "category": "vip", "section": "Floor", "rows": [1, 3] },

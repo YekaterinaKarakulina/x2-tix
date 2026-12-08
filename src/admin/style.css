@@ -1,15 +1,15 @@
 /* The admin page: the events on the left, the chosen event on the right, in the hall's palette. */
 :root {
-  --bg: #0d0f1a;
-  --panel: #161a2b;
-  --line: #2a3050;
-  --text: #e6e8f2;
-  --dim: #8a90ad;
-  --ok: #2fc9a8;
-  --warn: #ff4d5e;
-  --accent: #ffc83d;
-  --stage: #ff7ac6; /* the accent, as on the buyers' site */
-  --stage-fill: #2a1830;
+  --bg: #0a1420;
+  --panel: #111f30;
+  --line: #22364d;
+  --text: #e6eef7;
+  --dim: #8aa0b8;
+  --ok: #34d399;
+  --warn: #f87171;
+  --accent: #fbbf24;
+  --stage: #38bdf8; /* the accent, as on the buyers' site */
+  --stage-fill: #0f2a3d;
 }
 
 * {

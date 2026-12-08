@@ -53,9 +53,11 @@ await until(`document.querySelectorAll('.cat-row').length === 5 && document.quer
 const title = await js(`document.querySelector('.artist').textContent`)
 step(2, 'the event’s page shows five prices')
 
-// free back-stand seats, by the colour of their category: click N of them, return their numbers
+// free back-stand seats, by the colour the event gives its category back: click N of them,
+// return their numbers
 const pickBack = (n) => js(`(() => {
-  const dots = [...document.querySelectorAll('circle.seat.avail')].filter((d) => d.getAttribute('fill') === '#8a90ad' && !d.classList.contains('sel')).slice(0, ${n})
+  const back = window.service.event.categories.find((c) => c.id === 'back').color
+  const dots = [...document.querySelectorAll('circle.seat.avail')].filter((d) => d.getAttribute('fill') === back && !d.classList.contains('sel')).slice(0, ${n})
   for (const d of dots) d.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   return dots.map((d) => Number(d.getAttribute('data-seat')))
 })()`)
@@ -114,7 +116,7 @@ step(10, 'the home page counts 997 of 1000 seats left')
 await navigate(`${base}?orders`)
 const states = `[...document.querySelectorAll('.order .total span:first-child')].map((e) => e.textContent).join('|')`
 await until(`${states} === 'Released (cancelled)|Paid|Paid'`, `My orders does not list released, paid, paid: ${await js(states)}`)
-await until(`[...document.querySelectorAll('.order .ec-when')].every((e) => e.textContent.includes('2026'))`, 'My orders does not give the events’ dates')
+await until(`[...document.querySelectorAll('.order .ec-when')].every((e) => /\\b20\\d\\d\\b/.test(e.textContent))`, 'My orders does not give the events’ dates')
 await shot(shots, 'orders.png')
 step(11, 'My orders lists the three orders: released (cancelled), paid, paid')
 

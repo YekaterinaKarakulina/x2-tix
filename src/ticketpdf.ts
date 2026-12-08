@@ -13,8 +13,8 @@ import { CheckUrl, QrModules } from './qr'
 
 const W = 105 // A6, in mm
 const M = 8 // the margin
-const PINK: [number, number, number] = [214, 51, 132]
-const GOLD: [number, number, number] = [150, 100, 0]
+const ACCENT: [number, number, number] = [2, 132, 199] // the site's sky blue, darker for paper
+const GOLD: [number, number, number] = [150, 100, 0] // the buyer's seat, as the site's gold
 const GREY: [number, number, number] = [90, 90, 100]
 
 // The font file at PATH, as base64; a failed fetch rejects with its status.
@@ -48,7 +48,7 @@ export async function DownloadTickets(o: Order, ev: Event | undefined, category:
   tickets.forEach((x, i) => {
     if (i) doc.addPage()
     // the band
-    doc.setFillColor(...PINK)
+    doc.setFillColor(...ACCENT)
     doc.rect(0, 0, W, 13, 'F')
     doc.setTextColor(255, 255, 255)
     doc.setFont('DejaVu', 'bold')

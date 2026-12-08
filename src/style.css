@@ -2,21 +2,21 @@
    The theme is the variables of :root alone; a seat's colour is its category's, which the event
    gives. */
 :root {
-  --bg: #0d0f1a;
-  --panel: #161a2b;
-  --line: #2a3050;
-  --text: #e6e8f2;
-  --dim: #8a90ad;
-  --free: #3a4060;
-  --robot: #5b6fd6;
-  --fan: #2fc9a8;
-  --mine: #ffc83d;
-  --clash: #ff4d5e;
-  --stage: #ff7ac6; /* the accent: titles, the stage's outline, a ticket's edge */
-  --stage-fill: #2a1830;
-  --stage-glow: rgba(255, 122, 198, 0.55);
-  --hall-glow: #241a3a; /* the light over the hall, from the stage */
-  --banner: #2a2216;
+  --bg: #0a1420;
+  --panel: #111f30;
+  --line: #22364d;
+  --text: #e6eef7;
+  --dim: #8aa0b8;
+  --free: #2a3c52;
+  --robot: #818cf8;
+  --fan: #34d399;
+  --mine: #fbbf24;
+  --clash: #f87171;
+  --stage: #38bdf8; /* the accent: titles, the stage's outline, a ticket's edge */
+  --stage-fill: #0f2a3d;
+  --stage-glow: rgba(56, 189, 248, 0.45);
+  --hall-glow: #11304a; /* the light over the hall, from the stage */
+  --banner: #2a2414;
   --held-fill: #5a4a1a; /* a seat the buyer holds, not yet paid */
 }
 

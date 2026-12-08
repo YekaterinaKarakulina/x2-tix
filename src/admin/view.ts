@@ -15,7 +15,7 @@ import type { StatsMsg } from '../tixmsg'
 import type { AdminService } from './service'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
-const PALETTE = ['#ffc83d', '#ff7ac6', '#2fc9a8', '#5b6fd6', '#8a90ad', '#ff8a3d', '#a06bff', '#3dd6ff']
+const PALETTE = ['#fbbf24', '#38bdf8', '#34d399', '#818cf8', '#94a3b8', '#fb923c', '#a78bfa', '#22d3ee']
 
 type Tab = 'dashboard' | 'edit' | 'journal'
 
