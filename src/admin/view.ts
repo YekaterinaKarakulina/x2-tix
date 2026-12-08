@@ -435,8 +435,9 @@ export class AdminView {
     return this.#isNew || (this.#svc.versions.get(ev.id) ?? []).every((v) => v.event.state === 'draft')
   }
 
-  // The hall's layout: a preset or a copy to start from, then its sections, nearest the stage
-  // first, each with its place, rows and seats in a row.
+  // The hall's layout: a preset or a copy of another event's hall to start from (an archived
+  // event's hall is offered again once Restore brings the event back), then its sections,
+  // nearest the stage first, each with its place, rows and seats in a row.
   #layoutPanel(ev: Event): HTMLElement {
     const open = this.#layoutOpen(ev)
     const head = h('h3', {}, `Hall layout: ${GeometryOf(ev.layout).seats.length} seats`)
@@ -455,7 +456,7 @@ export class AdminView {
     }
     const from = h('select', {}, h('option', { value: '' }, 'Start from…'),
       ...PRESETS.map((p) => h('option', { value: `p:${p.id}` }, `${p.name} (${Total(p.layout)} seats)`)),
-      ...this.#svc.events().filter((e) => e.layout && e.id !== ev.id).map((e) => h('option', { value: `e:${e.id}` }, `The hall of ${e.title} (${Total(e.layout!)} seats)`)))
+      ...this.#svc.events().filter((e) => e.layout && e.id !== ev.id && !e.archived).map((e) => h('option', { value: `e:${e.id}` }, `The hall of ${e.title} (${Total(e.layout!)} seats)`)))
     from.addEventListener('change', () => {
       const [kind, id] = [from.value.slice(0, 1), from.value.slice(2)]
       const layout = kind === 'p' ? PRESETS.find((p) => p.id === id)?.layout : this.#svc.event(id)?.layout
