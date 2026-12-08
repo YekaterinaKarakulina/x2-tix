@@ -11,6 +11,14 @@
 //   BuyMsg    type 2047  /public/tix/req      a buyer asks for a seat of an event
 //   SoldMsg   type 2048  /public/tix/reply    the box office answers one BuyMsg
 //   StatsMsg  type 2049  /public/tix/stats    the box office's counts of an event, each second
+//   HoldMsg   type 2050  /public/tix/req      the front holds a seat for an order, until it settles
+//   HeldMsg   type 2051  /public/tix/reply    the box office answers one HoldMsg: the seat held, or why not
+//   SettleMsg type 2052  /public/tix/req      the front confirms an order (paid) or releases it
+//   OrderMsg  type 2053  /public/tix/reply    the box office answers one SettleMsg
+//
+// The streams are public: a message names a buyer by account (a device's random id) and, for a
+// hold, by contact, a keyed hash of the email the front alone can make; an email never reaches
+// a stream.
 //
 // The streams also hold records of version 1 of the app (types 2041 to 2045, binary), which
 // x2sdk 0.2.1's samp_tix and the first box office wrote; no reader takes them now.
@@ -38,8 +46,12 @@ export const EVENT_TYPE = 2046
 export const BUY_TYPE = 2047
 export const SOLD_TYPE = 2048
 export const STATS_TYPE = 2049
+export const HOLD_TYPE = 2050
+export const HELD_TYPE = 2051
+export const SETTLE_TYPE = 2052
+export const ORDER_TYPE = 2053
 
-export type Reason = 'ok' | 'taken' | 'not_for_sale' | 'sold_out' | 'not_on_sale' | 'no_such_event'
+export type Reason = 'ok' | 'taken' | 'not_for_sale' | 'sold_out' | 'not_on_sale' | 'no_such_event' | 'no_such_order' | 'settled'
 
 export interface EventMsg {
   by: string // the operator who wrote this version
@@ -81,8 +93,9 @@ export interface StatsMsg {
   cap: number
   sold: number
   revenue: number
-  refused: number // BuyMsgs of the event the box office refused since it started
-  requests: number // BuyMsgs of the event the box office answered since it started
+  held: number // seats held for orders not settled yet
+  refused: number // requests of the event the box office refused since it started
+  requests: number // requests of the event the box office answered since it started
   started: number // when this box office started, milliseconds since 1970: a crash moves it
   categories: CategoryStats[]
 }
@@ -127,7 +140,7 @@ export function SoldRecord(m: SoldMsg): Uint8Array {
 export function StatsRecord(m: StatsMsg): Uint8Array {
   return JsonFrame(STATS_TYPE, {
     v: 1, at: m.at, event: m.event, state: m.state, cap: m.cap, sold: m.sold, revenue: m.revenue,
-    refused: m.refused, requests: m.requests, started: m.started,
+    held: m.held, refused: m.refused, requests: m.requests, started: m.started,
     categories: m.categories.map((c) => ({ id: c.id, cap: c.cap, sold: c.sold, revenue: c.revenue })),
   })
 }
@@ -160,7 +173,118 @@ export function StatsOf(payload: Uint8Array): StatsMsg | null {
   const n = (x: unknown) => Number(x ?? 0)
   return {
     at: n(b.at), event: b.event, state: String(b.state), cap: n(b.cap), sold: n(b.sold), revenue: n(b.revenue),
-    refused: n(b.refused), requests: n(b.requests), started: n(b.started),
+    held: n(b.held), refused: n(b.refused), requests: n(b.requests), started: n(b.started),
     categories: (b.categories as Record<string, unknown>[]).map((c) => ({ id: String(c.id), cap: n(c.cap), sold: n(c.sold), revenue: n(c.revenue) })),
+  }
+}
+
+export interface HoldMsg {
+  nonce: bigint
+  order: string // the order the seat goes to: the front's id for it
+  event: string
+  seat: number // 0 asks for the best free seat
+  category: string // with seat 0, the category to take the best free seat of; '' for any
+  account: string // the buyer's device
+  contact: string // a keyed hash of the buyer's email; '' when none
+  expires: number // when the front releases the order unpaid, milliseconds since 1970
+}
+
+export interface HeldMsg {
+  nonce: bigint
+  order: string
+  event: string
+  want: number
+  seat: number // the seat held; 0 when refused
+  ok: boolean
+  reason: Reason
+  category: string
+  price: number
+  account: string
+  expires: number
+}
+
+export type Action = 'confirm' | 'release'
+
+export interface SettleMsg {
+  nonce: bigint
+  order: string
+  event: string
+  action: Action // confirm: the order is paid, its seats sold; release: its seats go back on sale
+  why: string // what settled it: paid, expired, cancelled, failed
+}
+
+export interface OrderMsg {
+  nonce: bigint
+  order: string
+  event: string
+  action: Action
+  ok: boolean
+  reason: Reason // ok, or no_such_order, or settled when the order settled before
+  seats: number[] // the seats the action moved
+  why: string
+}
+
+const big = (x: unknown) => (typeof x === 'string' && /^\d+$/.test(x) ? BigInt(x) : null)
+
+export function HoldRecord(m: HoldMsg): Uint8Array {
+  return JsonFrame(HOLD_TYPE, {
+    v: 1, nonce: String(m.nonce), order: m.order, event: m.event, seat: m.seat, category: m.category,
+    account: m.account, contact: m.contact, expires: m.expires,
+  })
+}
+
+export function HeldRecord(m: HeldMsg): Uint8Array {
+  return JsonFrame(HELD_TYPE, {
+    v: 1, nonce: String(m.nonce), order: m.order, event: m.event, want: m.want, seat: m.seat, ok: m.ok,
+    reason: m.reason, category: m.category, price: m.price, account: m.account, expires: m.expires,
+  })
+}
+
+export function SettleRecord(m: SettleMsg): Uint8Array {
+  return JsonFrame(SETTLE_TYPE, { v: 1, nonce: String(m.nonce), order: m.order, event: m.event, action: m.action, why: m.why })
+}
+
+export function OrderRecord(m: OrderMsg): Uint8Array {
+  return JsonFrame(ORDER_TYPE, {
+    v: 1, nonce: String(m.nonce), order: m.order, event: m.event, action: m.action, ok: m.ok,
+    reason: m.reason, seats: m.seats, why: m.why,
+  })
+}
+
+export function HoldOf(payload: Uint8Array): HoldMsg | null {
+  const b = JsonOf(payload, HOLD_TYPE)
+  const nonce = b && big(b.nonce)
+  if (!b || nonce === null || typeof b.order !== 'string' || typeof b.event !== 'string' || !Number.isInteger(b.seat) || typeof b.account !== 'string') return null
+  return {
+    nonce, order: b.order, event: b.event, seat: b.seat as number, category: typeof b.category === 'string' ? b.category : '',
+    account: b.account, contact: typeof b.contact === 'string' ? b.contact : '', expires: Number(b.expires ?? 0),
+  }
+}
+
+export function HeldOf(payload: Uint8Array): HeldMsg | null {
+  const b = JsonOf(payload, HELD_TYPE)
+  const nonce = b && big(b.nonce)
+  if (!b || nonce === null || typeof b.order !== 'string') return null
+  return {
+    nonce, order: b.order, event: String(b.event), want: Number(b.want), seat: Number(b.seat), ok: b.ok === true,
+    reason: b.reason as Reason, category: String(b.category ?? ''), price: Number(b.price ?? 0), account: String(b.account),
+    expires: Number(b.expires ?? 0),
+  }
+}
+
+export function SettleOf(payload: Uint8Array): SettleMsg | null {
+  const b = JsonOf(payload, SETTLE_TYPE)
+  const nonce = b && big(b.nonce)
+  if (!b || nonce === null || typeof b.order !== 'string' || typeof b.event !== 'string' || (b.action !== 'confirm' && b.action !== 'release')) return null
+  return { nonce, order: b.order, event: b.event, action: b.action, why: String(b.why ?? '') }
+}
+
+export function OrderOf(payload: Uint8Array): OrderMsg | null {
+  const b = JsonOf(payload, ORDER_TYPE)
+  const nonce = b && big(b.nonce)
+  if (!b || nonce === null || typeof b.order !== 'string' || (b.action !== 'confirm' && b.action !== 'release')) return null
+  return {
+    nonce, order: b.order, event: String(b.event), action: b.action, ok: b.ok === true, reason: b.reason as Reason,
+    seats: Array.isArray(b.seats) ? (b.seats as unknown[]).map(Number) : [], why: String(b.why ?? ''),
   }
 }

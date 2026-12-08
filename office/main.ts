@@ -248,7 +248,7 @@ async function Main(argv: string[]) {
     const event = Need(args, 'event')
     const client = await Connect()
     const t = Count(await All(new Reader(client, REPLY, (o) => [o.beg, o.eof])), event)
-    console.log(`event: ${event}  seats sold: ${t.nsold}  sold twice: ${t.ntwice}  refused: ${t.nrefused}  revenue: ${t.revenue}`)
+    console.log(`event: ${event}  seats sold: ${t.nsold}  sold twice: ${t.ntwice}  held: ${t.nheld}  refused: ${t.nrefused}  revenue: ${t.revenue}`)
     process.exit(t.ntwice > 0 ? 1 : 0)
   } else {
     const event = Need(args, 'event')

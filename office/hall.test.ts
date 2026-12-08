@@ -21,6 +21,13 @@
 // 13. Check that a layout holds from the first version out of draft, and that a crash after each
 //     prefix of the replies of such a sale resumes with the same replies.
 // 14. Check that LayoutProblems refuses a hall of too many seats and a name used twice.
+// 15. Check that a held seat goes to no one else, a confirm sells it at its held price, a release
+//     frees it, a second settle is refused as settled, an unknown order as no_such_order, and a
+//     hold into a settled order as settled.
+// 16. Check that a crash after each prefix of the replies of a sale by holds and settles resumes
+//     with the same replies.
+// 17. Check that the count takes the seats held, sold and refused, and counts a seat held twice.
+// 18. Check that the hold and settle messages encode to fixed bytes and decode back.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -30,7 +37,7 @@ import { SEATS } from '../src/hall'
 import { Build, LayoutProblems, PRESETS, Total, type Layout } from '../src/layout'
 import { Problems } from '../src/model'
 import type { Event, SaleState } from '../src/model'
-import { BuyOf, BuyRecord, EventOf, EventRecord, SoldOf, SoldRecord, StatsOf, StatsRecord } from '../src/tixmsg'
+import { BuyOf, BuyRecord, EventOf, EventRecord, HeldOf, HeldRecord, HoldOf, HoldRecord, OrderOf, OrderRecord, SettleOf, SettleRecord, SoldOf, SoldRecord, StatsOf, StatsRecord, type Action } from '../src/tixmsg'
 
 type Input = { stream: 'catalog' | 'req'; rec: Uint8Array }
 
@@ -78,6 +85,17 @@ function Run(office: BoxOffice, inputs: Input[]): Uint8Array[] {
 }
 
 // The replies as text.
+const holdIn = (nonce: number, event: string, order: string, seat: number, account = 'dev', category = ''): Input =>
+  ({ stream: 'req', rec: HoldRecord({ nonce: BigInt(nonce), order, event, seat, category, account, contact: '', expires: 1000 }) })
+const settleIn = (nonce: number, event: string, order: string, action: Action, why = action === 'confirm' ? 'paid' : 'expired'): Input =>
+  ({ stream: 'req', rec: SettleRecord({ nonce: BigInt(nonce), order, event, action, why }) })
+// Holds and settles as text: hold <order> <seat> <category> <price> or why not; <action> <order> <seats> or why not.
+const Text2 = (out: Uint8Array[]) => out.map((p) => {
+  const h = HeldOf(p), o = OrderOf(p)
+  if (h) return h.ok ? `hold ${h.order} ${h.seat} ${h.category} ${h.price}` : `hold ${h.order} ${h.reason}`
+  if (o) return o.ok ? `${o.action} ${o.order} ${o.seats.join(',')}` : `${o.action} ${o.order} ${o.reason}`
+  return Text([p])[0]
+})
 const Text = (out: Uint8Array[]) => out.map((p) => {
   const m = SoldOf(p)!
   return m.ok ? `${m.account} ${m.event}:${m.seat} ${m.category} ${m.price}` : `${m.account} ${m.event} ${m.reason}`
@@ -166,12 +184,12 @@ test('5. a crash after each prefix of the replies resumes with the same replies,
 test('6. a request stream that disagrees with the replies stops the start', () => {
   const first = Run(fresh(), [cat(Ev('nova', 'on_sale')), buy(1, 'nova', 0, 'a')])
   const office = new BoxOffice(Replay(first))
-  assert.throws(() => office.request(buy(1, 'nova', 0, 'zz').rec), /reply 0 answers nonce:1 event:nova want:0 account:a/)
+  assert.throws(() => office.request(buy(1, 'nova', 0, 'zz').rec), /reply 0 answers buy nonce:1 event:nova want:0 who:a/)
 })
 
 test('7. the count takes one event, and counts a seat sold twice', () => {
   const whole = Run(fresh(), SALE)
-  assert.deepEqual(Count(whole, 'nova'), { nsold: 3, ntwice: 0, nrefused: 3, revenue: 250 })
+  assert.deepEqual(Count(whole, 'nova'), { nsold: 3, ntwice: 0, nheld: 0, nrefused: 3, revenue: 250 })
   const forged = [...whole, SoldRecord({ nonce: 99n, event: 'nova', want: 0, seat: FLOOR1[0], ok: true, reason: 'ok', category: 'vip', price: 100, account: 'x' })]
   assert.equal(Count(forged, 'nova').ntwice, 1)
 })
@@ -187,7 +205,7 @@ test('8. the stats give each category its capacity, seats sold and revenue', () 
     { id: 'floor', cap: 160, sold: 1, revenue: 50 },
     { id: 'stand', cap: 400, sold: 0, revenue: 0 },
   ])
-  assert.deepEqual([nova.sold, nova.revenue, nova.refused, nova.state, nova.started], [3, 250, 3, 'on_sale', 500])
+  assert.deepEqual([nova.sold, nova.revenue, nova.held, nova.refused, nova.state, nova.started], [3, 250, 0, 3, 'on_sale', 500])
 })
 
 test('9. each message encodes to its fixed bytes, decodes back, and an unknown version is no message', () => {
@@ -200,7 +218,7 @@ test('9. each message encodes to its fixed bytes, decodes back, and an unknown v
   assert.deepEqual(SoldOf(SoldRecord(sold)), sold)
   const ev = Ev('nova', 'on_sale')
   assert.deepEqual(EventOf(EventRecord({ by: 'ops', at: 5, event: ev })), { by: 'ops', at: 5, event: ev })
-  const stats = { at: 1, event: 'nova', state: 'on_sale', cap: 2, sold: 1, revenue: 9, refused: 0, requests: 1, started: 0, categories: [{ id: 'vip', cap: 2, sold: 1, revenue: 9 }] }
+  const stats = { at: 1, event: 'nova', state: 'on_sale', cap: 2, sold: 1, revenue: 9, held: 1, refused: 0, requests: 1, started: 0, categories: [{ id: 'vip', cap: 2, sold: 1, revenue: 9 }] }
   assert.deepEqual(StatsOf(StatsRecord(stats)), stats)
   const later = BuyRecord(buyMsg)
   later.set(new TextEncoder().encode('{"v":2'), 8)
@@ -281,3 +299,64 @@ test('14. LayoutProblems refuses a hall of too many seats and a name used twice'
   assert.deepEqual(LayoutProblems({ sections: [{ name: 'A', place: 'front', rows: 60, perRow: 80 }, { name: 'B', place: 'back', rows: 60, perRow: 80 }] }), ['the layout holds 9600 seats, more than 5000'])
   assert.deepEqual(LayoutProblems({ sections: [] }), ['the layout needs a section'])
 })
+
+// NOVA's categories over the Arena: VIP is the floor's rows 1-2 at 100, seats 1 to 40.
+const HOLDS: Input[] = [
+  cat(Ev('nova', 'on_sale')),
+  holdIn(1, 'nova', 'o1', 0), holdIn(2, 'nova', 'o1', 0),
+  holdIn(3, 'nova', 'o2', 1), holdIn(4, 'nova', 'o2', 0),
+  settleIn(5, 'nova', 'o1', 'confirm'),
+  settleIn(6, 'nova', 'o2', 'release'),
+  holdIn(7, 'nova', 'o3', 0),
+  settleIn(8, 'nova', 'o1', 'release'), settleIn(9, 'nova', 'o9', 'confirm'),
+  holdIn(10, 'nova', 'o2', 0),
+  buy(11, 'nova', 2, 'x'), buy(12, 'nova', 4, 'y'),
+  settleIn(13, 'nova', 'o3', 'confirm'),
+]
+
+test('15. a held seat goes to no one else; confirm sells it, release frees it, a settle settles once', () => {
+  const office = fresh()
+  assert.deepEqual(Text2(Run(office, HOLDS)), [
+    'hold o1 1 vip 100', 'hold o1 2 vip 100',
+    'hold o2 taken', 'hold o2 3 vip 100',
+    'confirm o1 1,2',
+    'release o2 3',
+    'hold o3 3 vip 100',
+    'release o1 settled', 'confirm o9 no_such_order',
+    'hold o2 settled',
+    'x nova taken', 'y nova:4 vip 100',
+    'confirm o3 3',
+  ])
+  const sale = office.sales.get('nova')!
+  assert.deepEqual([sale.nsold, sale.revenue, sale.held.size], [4, 400, 0])
+})
+
+test('16. a crash after each prefix of the replies of holds and settles resumes with the same replies', () => {
+  const whole = Run(fresh(), HOLDS)
+  for (let k = 0; k <= whole.length; k++) {
+    const written = whole.slice(0, k)
+    assert.deepEqual(Text2([...written, ...Run(new BoxOffice(Replay(written)), HOLDS)]), Text2(whole), `crash after ${k} replies`)
+  }
+})
+
+test('17. the count takes the seats held, sold and refused, and counts a seat held twice', () => {
+  const whole = Run(fresh(), HOLDS.slice(0, 8)) // o1 confirmed (1, 2), o2 released, o3 holds 3
+  assert.deepEqual(Count(whole, 'nova'), { nsold: 2, ntwice: 0, nheld: 1, nrefused: 1, revenue: 200 })
+  const forged = [...whole, HeldRecord({ nonce: 99n, order: 'zz', event: 'nova', want: 3, seat: 3, ok: true, reason: 'ok', category: 'vip', price: 100, account: 'z', expires: 0 })]
+  assert.equal(Count(forged, 'nova').ntwice, 1)
+})
+
+test('18. the hold and settle messages encode to fixed bytes and decode back', () => {
+  const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
+  const hold = { nonce: 7n, order: 'o1', event: 'nova', seat: 0, category: 'vip', account: 'dev-1', contact: 'ab12', expires: 1795600000000 }
+  const held = { nonce: 7n, order: 'o1', event: 'nova', want: 0, seat: 3, ok: true, reason: 'ok' as const, category: 'vip', price: 100, account: 'dev-1', expires: 1795600000000 }
+  const settle = { nonce: 8n, order: 'o1', event: 'nova', action: 'confirm' as const, why: 'paid' }
+  const order = { nonce: 8n, order: 'o1', event: 'nova', action: 'confirm' as const, ok: true, reason: 'ok' as const, seats: [3], why: 'paid' }
+  assert.deepEqual(HoldOf(HoldRecord(hold)), hold)
+  assert.deepEqual(HeldOf(HeldRecord(held)), held)
+  assert.deepEqual(SettleOf(SettleRecord(settle)), settle)
+  assert.deepEqual(OrderOf(OrderRecord(order)), order)
+  assert.equal(hex(SettleRecord(settle)), GOLDEN_SETTLE)
+  assert.equal(SettleOf(HoldRecord(hold)), null)
+})
+const GOLDEN_SETTLE = '04080000570000007b2276223a312c226e6f6e6365223a2238222c226f72646572223a226f31222c226576656e74223a226e6f7661222c22616374696f6e223a22636f6e6669726d222c22776879223a2270616964227d' // {"v":1,"nonce":"8","order":"o1","event":"nova","action":"confirm","why":"paid"}

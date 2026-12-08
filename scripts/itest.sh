@@ -118,7 +118,7 @@ echo "itest: the restart resumed with 600 sold"
 
 c=$(sold 1000)
 echo "itest: after the restart: $c"
-[ "$c" = "event: itest  seats sold: 1000  sold twice: 0  refused: 200  revenue: 10000" ] || fail "the count is not 1000 sold, none twice, 200 refused"
+[ "$c" = "event: itest  seats sold: 1000  sold twice: 0  held: 0  refused: 200  revenue: 10000" ] || fail "the count is not 1000 sold, none twice, 200 refused"
 
 event paused
 sleep 2
@@ -129,6 +129,6 @@ for i in $(seq 30); do
     sleep 1
 done
 echo "itest: after the pause: $c"
-[ "$c" = "event: itest  seats sold: 1000  sold twice: 0  refused: 210  revenue: 10000" ] || fail "the paused sale is not 10 more refused"
+[ "$c" = "event: itest  seats sold: 1000  sold twice: 0  held: 0  refused: 210  revenue: 10000" ] || fail "the paused sale is not 10 more refused"
 echo "itest: PASS"
 EOF
