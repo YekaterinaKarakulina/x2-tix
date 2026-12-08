@@ -22,7 +22,8 @@
 // at any point sells no seat twice.
 
 import { readFileSync } from 'node:fs'
-import { Client, EndText, openWriter, Reader, TAIL, type ClientEvent, type Writer } from '../src/x2'
+import { All, Connect, Fail, Log, Next } from './net'
+import { openWriter, Reader, TAIL, type Writer } from '../src/x2'
 import { BoxOffice, Count, Replay } from './hall'
 import { Problems, STATES, type Event, type SaleState } from '../src/model'
 import { BuyRecord, EventOf, EventRecord, StatsRecord } from '../src/tixmsg'
@@ -33,15 +34,6 @@ const CATALOG = '/public/tix/catalog'
 const STATS = '/public/tix/stats'
 const STATS_MS = 1000
 const HEARTBEAT_MS = 30000
-
-function Log(line: string) {
-  console.log(`${new Date().toISOString()} ${line}`)
-}
-
-function Fail(why: string): never {
-  console.error(`${new Date().toISOString()} tix.fail  ${why}`)
-  process.exit(1)
-}
 
 // The value of option -NAME:<value> of ARGS, or DFLT.
 function Opt(args: string[], name: string, dflt: string): string {
@@ -62,57 +54,6 @@ function PosInt(args: string[], name: string, dflt: number): number {
     Fail(`-${name} needs a whole number above zero`)
   }
   return v
-}
-
-function Token(): string {
-  const path = process.env.X2TOKEN_FILE ?? '/etc/x2-tix/token'
-  let ret = ''
-  try {
-    ret = readFileSync(path, 'utf-8').trim()
-  } catch (e) {
-    Fail(`cannot read the token file ${path}: ${e instanceof Error ? e.message : e}`)
-  }
-  if (!/^[^.\s]+\.\S+$/.test(ret)) {
-    Fail(`the token file ${path} holds no token of the form <id>.<secret>`)
-  }
-  return ret
-}
-
-// Dial the gateway and settle once it signs in.  A lost connection or the client's end after
-// that ends the process: the box office goes on only from a recovery.
-function Connect(): Promise<Client> {
-  const gw = process.env.X2GW ?? 'ws://127.0.0.1:3000/.well-known/x2'
-  const client = new Client({ gw, token: Token(), hb: true, maxRetry: 1 })
-  return new Promise((done) => {
-    let in_ = false
-    client.on((ev: ClientEvent) => {
-      if (ev.kind === 'authok' && !in_) {
-        in_ = true
-        done(client)
-      } else if (ev.kind === 'disconnected') {
-        Fail(`lost the connection to ${gw}`)
-      } else if (ev.kind === 'ended') {
-        Fail(`${EndText(ev.reason, ev.error)}${in_ ? '' : `, before it signed in to ${gw}`}`)
-      }
-    })
-    client.start()
-  })
-}
-
-// Every record of READER until its read ends.
-async function All(reader: Reader): Promise<Uint8Array[]> {
-  const ret: Uint8Array[] = []
-  for (let m = await reader.next(); m !== null; m = await reader.next()) {
-    ret.push(m.payload)
-  }
-  return ret
-}
-
-// The next record of READER, which follows a tail and so never ends: an end is a failure.
-async function Next(name: string, reader: Reader) {
-  const m = await reader.next()
-  if (m === null) Fail(`the read of ${name} ended`)
-  return m
 }
 
 async function Serve() {

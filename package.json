@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "build:office": "esbuild office/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist-office/boxoffice.mjs",
-    "test": "esbuild office/hall.test.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist-office/hall.test.mjs && node --test dist-office/hall.test.mjs"
+    "test": "esbuild office/hall.test.ts front/front.test.ts --bundle --platform=node --format=esm --target=node22 --outdir=dist-office/test && node --test 'dist-office/test/**/*.test.js'",
+    "build:front": "esbuild front/server.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist-office/front.mjs"
   },
   "devDependencies": {
     "@types/node": "^25.0.3",

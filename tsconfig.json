@@ -13,5 +13,5 @@
     "types": ["node", "vite/client"],
     "lib": ["ES2022", "DOM"]
   },
-  "include": ["./*.ts", "./src/**/*.ts", "./office/*.ts", "./vendor/x2sdk/gen/*.ts", "./vendor/x2sdk/lib_x2cli/*.ts"]
+  "include": ["./*.ts", "./src/**/*.ts", "./office/*.ts", "./front/*.ts", "./vendor/x2sdk/gen/*.ts", "./vendor/x2sdk/lib_x2cli/*.ts"]
 }

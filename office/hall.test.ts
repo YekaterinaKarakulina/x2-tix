@@ -228,7 +228,7 @@ test('9. each message encodes to its fixed bytes, decodes back, and an unknown v
 
 test('10. no file of the app but src/x2.ts imports vendor/x2sdk', () => {
   const offenders: string[] = []
-  for (const dir of ['src', 'office']) {
+  for (const dir of ['src', 'office', 'front']) {
     for (const f of readdirSync(dir, { recursive: true }) as string[]) {
       if (/\.ts$/.test(f) && `${dir}/${f}` !== 'src/x2.ts' && /from ['"][^'"]*vendor\/x2sdk/.test(readFileSync(`${dir}/${f}`, 'utf-8'))) {
         offenders.push(`${dir}/${f}`)
