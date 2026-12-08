@@ -7,7 +7,8 @@
 // 2. + New event, a title and an id test-<time>, the Theatre preset (978 seats: Stalls, Circle,
 //    Balcony), Create event: the event appears in the list, a draft.
 // 3. Open sale (the confirm is accepted): the badge says On sale.
-// 4. The buyers' page draws the theatre and buys the best free seat: Stalls, row 1, at 180.
+// 4. The buyers' page draws the theatre; the buyer reserves the best free seat, Stalls, row 1, at
+//    180, and pays it (demo).
 // 5. The dashboard counts 1 of 978 sold and the revenue of that seat.
 // 6. Pause, then Close sale: the journal lists four versions by e2e.
 // 7. Archive: a fresh admin page lists the event no more, and its archive does.
@@ -53,10 +54,13 @@ step(3, 'the sale is open')
 await navigate(`${base}?event=${id}`)
 await until(`document.querySelector('.status')?.textContent === 'live' && document.querySelector('.artist')?.textContent === 'E2E check ${id}'`, 'the buyers’ page did not show the event')
 await until(`[...document.querySelectorAll('.cat-row')].some((r) => r.textContent.startsWith('VIP') && !r.querySelector('button').disabled)`, 'the buyers\u2019 page shows no VIP seats to buy')
-await js(`[...document.querySelectorAll('.cat-row')].find((r) => r.textContent.startsWith('VIP')).querySelector('button').click()`)
 await until(`document.querySelectorAll('circle.seat').length === 978`, 'the buyers\u2019 page does not draw the 978 seats of the theatre')
-await until(`[...document.querySelectorAll('.answer.ok')].some((a) => a.textContent === 'Stalls, row 1, seat 1: yours, 180 EUR')`, 'the buyer did not get Stalls, row 1, seat 1 at 180 EUR')
-step(4, 'the buyers\u2019 page draws the theatre; the buyer bought Stalls, row 1, seat 1 for 180 EUR')
+await js(`(() => { const e = document.querySelector('input.email'); e.value = 'e2e@example.com'; e.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+await js(`[...document.querySelectorAll('.cat-row')].find((r) => r.textContent.startsWith('VIP')).querySelector('button').click()`)
+await until(`document.querySelector('.side').textContent.includes('Stalls, row 1, seat 1') && !![...document.querySelectorAll('.side button')].find((b) => b.textContent === 'Pay 180 EUR (demo)')`, 'the buyer did not hold Stalls, row 1, seat 1 at 180 EUR', 30000)
+await js(`[...document.querySelectorAll('.side button')].find((b) => b.textContent === 'Pay 180 EUR (demo)').click()`)
+await until(`document.querySelector('.side').textContent.includes('Paid: 1 ticket for 180 EUR')`, 'the buyer did not pay for Stalls, row 1, seat 1')
+step(4, 'the buyers\u2019 page draws the theatre; the buyer reserved and paid Stalls, row 1, seat 1, 180 EUR')
 
 await navigate(`${base}admin/`)
 await until(`document.querySelector('.status')?.textContent === 'live'`, 'the admin page did not come back live')

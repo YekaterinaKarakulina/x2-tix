@@ -9,8 +9,9 @@
 #   5. the streams under /public/tix and their ACLs: anyone writes requests, only the X2 user
 #      tix writes replies, and tix and ops write resets; the users tix (the box office) and ops
 #      (the operator's page), their tokens in /etc/x2-tix/token and ops.token (mode 600, never
-#      printed); the box office's unit x2-tix and the operator command tix; and a rule that
-#      keeps needrestart, which unattended upgrades run, from restarting x2 and x2-tix
+#      printed); the box office's unit x2-tix, the front's unit x2-tix-front and its key
+#      /etc/x2-tix/front.key (mode 600, made once), the operator command tix; and a rule that keeps
+#      needrestart, which unattended upgrades run, from restarting the three units
 # scripts/deploy.sh then puts the page and the box office on the server.
 #
 # Before the first run: the server's firewall admits TCP 22, 80 and 443, and podman on the
@@ -108,13 +109,19 @@ rm -f "${TMPDIR:-/tmp}/x2-tix.Caddyfile.$$"
 # 5: the streams, the users tix and ops (deploy/tix-init.sh), the box office's unit
 scp -q deploy/tix-init.sh "$host:/opt/x2-tix/tix-init.sh"
 ssh "$host" "echo '$domain' > /etc/x2-tix/domain && bash /opt/x2-tix/tix-init.sh x2 /etc/x2-tix"
+ssh "$host" 'test -s /etc/x2-tix/front.key || (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > /etc/x2-tix/front.key)'
+scp -q deploy/x2-tix-front.service "$host:/etc/systemd/system/x2-tix-front.service"
 scp -q deploy/needrestart-x2.conf "$host:/etc/needrestart/conf.d/x2-tix.conf"
 scp -q deploy/x2-tix.service "$host:/etc/systemd/system/x2-tix.service"
 scp -q deploy/tix "$host:/usr/local/bin/tix"
-ssh "$host" 'chmod +x /usr/local/bin/tix && systemctl daemon-reload && systemctl enable x2-tix 2>/dev/null'
+ssh "$host" 'chmod +x /usr/local/bin/tix && systemctl daemon-reload && systemctl enable x2-tix x2-tix-front 2>/dev/null'
 # a box office deploy.sh put there before runs again; a new server gets it from deploy.sh
 if ssh "$host" test -s /opt/x2-tix/boxoffice.mjs; then
     ssh "$host" systemctl start x2-tix
     echo "setup: the box office runs"
+fi
+if ssh "$host" test -s /opt/x2-tix/front.mjs; then
+    ssh "$host" systemctl start x2-tix-front
+    echo "setup: the front runs"
 fi
 echo "setup: the server is ready; scripts/deploy.sh publishes the page and the box office"

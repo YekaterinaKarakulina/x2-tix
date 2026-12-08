@@ -38,13 +38,12 @@ let G: Geometry = ARENA
 const SeatLabel = (n: number) => LabelIn(G, n)
 const SeatOf = (n: number) => SeatIn(G, n)
 import { SeatCategories, type Category, type Event } from './model'
-import type { Result, Service } from './service'
+import type { Service } from './service'
 import { WhenText } from './home'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const NARROW_PX = 720 // below this width a tap on the whole hall zooms into a section
 const MAX_CART = 6
-const ORDER_MS = 60000 // how long the answers to the last order stay in the cart's place
 
 function Svg(tag: string, attrs: Record<string, string | number>): SVGElement {
   const ret = document.createElementNS(SVG_NS, tag)
@@ -65,15 +64,19 @@ function Btn(text: string, cls: string, onclick: () => void): HTMLButtonElement 
   return b
 }
 
-// What a buyer reads for answer R.
-function AnswerText(r: Result, currency: string): string {
-  const what = r.want > 0 ? SeatLabel(r.want) : 'Best seat'
-  if (r.ok) return `${SeatLabel(r.seat)}: yours, ${r.price} ${currency}`
+// What a buyer reads for a seat refused for REASON, asked as WANT (0: the best seat).
+function RefusalText(want: number, reason: string): string {
   const why: Record<string, string> = {
     taken: 'taken, someone was first', not_for_sale: 'not for sale', sold_out: 'sold out',
-    not_on_sale: 'the sale is not open', no_such_event: 'no such event',
+    not_on_sale: 'the sale is not open', no_such_event: 'no such event', settled: 'the order closed',
   }
-  return `${what}: ${why[r.reason] ?? r.reason}`
+  return `${want > 0 ? SeatLabel(want) : 'Best seat'}: ${why[reason] ?? reason}`
+}
+
+// The time left to AT from NOW, as m:ss.
+const Left = (at: number, now: number) => {
+  const s = Math.max(0, Math.round((at - now) / 1000))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
 const STATE_BANNER: Record<string, string> = {
@@ -98,7 +101,10 @@ export class EventView {
   readonly #mine: HTMLElement
   readonly #back: HTMLButtonElement
   #cart: number[] = []
-  #order: { at: number; n: number } | null = null
+  #busy = '' // what the page waits for from the front: '' when nothing
+  #error = '' // the front's last refusal
+  #refused: string[] = [] // the seats the last hold did not get, as text
+  readonly #email: HTMLInputElement
   #catsOf: Event | null = null
   #cats: (Category | null)[] = []
   #zoom: Section | null = null
@@ -121,6 +127,11 @@ export class EventView {
     this.#svg.addEventListener('click', (ev) => this.#click(ev))
     this.#back = Btn('← Whole hall', 'back', () => this.#setZoom(null))
 
+    this.#email = h('input', 'email')
+    this.#email.type = 'email'
+    this.#email.placeholder = 'Your email, for the tickets'
+    this.#email.value = localStorage.getItem('x2tix.email') ?? ''
+    this.#email.addEventListener('input', () => localStorage.setItem('x2tix.email', this.#email.value.trim()))
     this.#legend = h('section', 'side-card')
     this.#cartBox = h('section', 'side-card')
     this.#mine = h('section', 'side-card')
@@ -189,7 +200,7 @@ export class EventView {
     const i = this.#cart.indexOf(number)
     if (i >= 0) {
       this.#cart.splice(i, 1)
-    } else if (this.#onSale() && this.#cats[number - 1] && !this.#svc.owner.has(number) && this.#cart.length < MAX_CART) {
+    } else if (this.#onSale() && this.#cats[number - 1] && !this.#svc.owner.has(number) && this.#cart.length < MAX_CART && this.#svc.order?.state !== 'held') {
       this.#cart.push(number)
     }
     this.#schedule()
@@ -203,26 +214,42 @@ export class EventView {
     this.#schedule()
   }
 
-  #buy() {
-    if (!this.#cart.length || !this.#onSale()) return
-    this.#order = { at: Date.now(), n: this.#cart.length }
-    for (const seat of this.#cart) this.#svc.buy(seat)
-    this.#cart = []
+  // Run ACTION, a call to the front, showing BUSY meanwhile and its refusal after.
+  async #call(busy: string, action: () => Promise<unknown>) {
+    if (this.#busy) return
+    this.#busy = busy
+    this.#error = ''
+    this.#schedule()
+    try {
+      await action()
+    } catch (e) {
+      this.#error = e instanceof Error ? e.message : String(e)
+    }
+    this.#busy = ''
     this.#schedule()
   }
 
-  #best(cat: Category) {
-    if (!this.#onSale()) return
-    this.#order = { at: Date.now(), n: 1 }
-    this.#svc.buyBest(cat.id, 1)
-    this.#schedule()
+  // Hold WANT for a new order: the seats of the cart, or the best seat of a category.
+  #reserve(want: { seats: number[] } | { best: { category: string; n: number } }) {
+    const email = this.#email.value.trim()
+    if (!email) {
+      this.#error = 'Enter your email first: the tickets go there.'
+      this.#schedule()
+      return
+    }
+    this.#call('Checking you are not a robot, then holding the seats…', async () => {
+      const o = await this.#svc.reserve(want, email)
+      this.#refused = (o.refused ?? []).map((r) => RefusalText(r.want, r.reason))
+      if ('seats' in want) this.#cart = []
+      if (!o.seats.length) this.#error = 'No seat could be held.'
+    })
   }
 
   // The look of seat NUMBER: its class and fill.
   #look(number: number): [string, string] {
     const who = this.#svc.owner.get(number)
     const cat = this.#cats[number - 1]
-    if (who === this.#svc.name) return ['seat mine', '']
+    if (who === this.#svc.name) return [this.#svc.held.has(number) ? 'seat mine held' : 'seat mine', '']
     if (who !== undefined) return ['seat taken', '']
     if (!cat) return ['seat off', '']
     return [this.#cart.includes(number) ? 'seat avail sel' : 'seat avail', cat.color]
@@ -231,7 +258,7 @@ export class EventView {
   #render() {
     const svc = this.#svc
     const ev = svc.event
-    this.#status.textContent = svc.stalledQ() ? 'no reply yet: is the box office running?' : svc.status === 'live' ? 'live' : `${svc.status}${svc.why ? `: ${svc.why}` : ''}`
+    this.#status.textContent = svc.status === 'live' ? 'live' : `${svc.status}${svc.why ? `: ${svc.why}` : ''}`
     this.#status.className = `status ${svc.status}`
     if (ev !== this.#catsOf) {
       this.#catsOf = ev
@@ -273,9 +300,8 @@ export class EventView {
       this.#renderCart(ev)
       this.#renderMine(ev)
     }
-    // no reply comes to redraw the page while the box office is down, so a waiting request
-    // redraws it each second until the stalled status shows; the order's answers too
-    if ((svc.waiting.size > 0 || this.#order) && this.#tick === 0) {
+    // a held order's countdown moves each second
+    if (svc.order?.state === 'held' && this.#tick === 0) {
       this.#tick = window.setTimeout(() => {
         this.#tick = 0
         this.#schedule()
@@ -291,8 +317,8 @@ export class EventView {
     const sold = ev.categories.filter((c) => this.#cats.some((x) => x?.id === c.id))
     const rows = sold.map((c) => {
       const n = left.get(c.id) ?? 0
-      const best = Btn('Best seat', 'small', () => this.#best(c))
-      best.disabled = n === 0 || !this.#onSale()
+      const best = Btn('Best seat', 'small', () => this.#reserve({ best: { category: c.id, n: 1 } }))
+      best.disabled = n === 0 || !this.#onSale() || !!this.#busy || this.#svc.order?.state === 'held'
       const sw = h('i', 'swatch')
       sw.style.background = c.color
       return h('div', 'cat-row', sw, h('span', 'cat-name', c.name), h('span', 'cat-price', `${c.price} ${ev.currency}`),
@@ -302,38 +328,48 @@ export class EventView {
       h('div', 'keys', h('span', '', h('i', 'swatch taken'), 'sold'), h('span', '', h('i', 'swatch mine'), 'yours')))
   }
 
+  // The cart, or the order it became: held seats, their total, the time left, Pay and Cancel.
   #renderCart(ev: Event) {
     const svc = this.#svc
-    const items = this.#cart.map((s) => {
-      const c = this.#cats[s - 1]!
-      return h('div', 'cart-row', h('span', '', SeatLabel(s)), h('span', 'dim', c.name), h('span', '', `${c.price} ${ev.currency}`),
-        Btn('✕', 'x', () => {
-          this.#cart = this.#cart.filter((x) => x !== s)
-          this.#schedule()
-        }))
-    })
-    const total = this.#cart.reduce((n, s) => n + (this.#cats[s - 1]?.price ?? 0), 0)
-    const buy = Btn(this.#cart.length ? `Buy ${this.#cart.length} for ${total} ${ev.currency}` : 'Buy', 'buy', () => this.#buy())
-    buy.disabled = !this.#cart.length || !this.#onSale()
-    const kids: (Node | string)[] = [h('h3', '', `Your selection${this.#cart.length ? ` (${this.#cart.length} of ${MAX_CART})` : ''}`)]
-    kids.push(items.length ? h('div', 'cart', ...items) : h('p', 'dim', this.#onSale() ? `Pick up to ${MAX_CART} seats on the map, or take the best seat of a category.` : 'Seats cannot be bought now.'))
-    kids.push(buy)
-    // the answers to the last order, for a minute after it
-    const order = this.#order
-    if (order && Date.now() - order.at < ORDER_MS) {
-      const answers = svc.results.filter((r) => r.at >= order.at).slice(0, order.n)
-      const waiting = Math.max(0, order.n - answers.length)
-      kids.push(h('div', 'answers', ...answers.map((r) => h('div', r.ok ? 'answer ok' : 'answer no', AnswerText(r, ev.currency))),
-        ...(waiting ? [h('div', 'answer wait', `waiting for the box office: ${waiting}`)] : [])))
-    } else if (order) {
-      this.#order = null
+    const o = svc.order
+    const kids: (Node | string)[] = []
+    if (o && o.state === 'held') {
+      const left = o.expires - Date.now()
+      kids.push(h('h3', '', `Your order: ${o.seats.length} seat${o.seats.length > 1 ? 's' : ''} held`),
+        h('div', 'cart', ...o.seats.map((x) => h('div', 'cart-row', h('span', '', x.label), h('span', '', `${x.price} ${o.currency}`)))),
+        h('div', 'cart-row total', h('span', '', 'Total'), h('span', '', `${o.total} ${o.currency}`)),
+        h('p', left > 0 ? 'hold-left' : 'hold-left out', left > 0 ? `Held for you for ${Left(o.expires, Date.now())}` : 'The hold ran out; the seats go back on sale.'))
+      const pay = Btn(`Pay ${o.total} ${o.currency} (demo)`, 'buy', () => this.#call('Paying…', () => svc.pay()))
+      const cancel = Btn('Cancel', 'small', () => this.#call('Releasing the seats…', () => svc.cancel()))
+      pay.disabled = cancel.disabled = !!this.#busy || left <= 0
+      kids.push(pay, cancel)
+    } else {
+      const items = this.#cart.map((x) => {
+        const c = this.#cats[x - 1]!
+        return h('div', 'cart-row', h('span', '', SeatLabel(x)), h('span', 'dim', c.name), h('span', '', `${c.price} ${ev.currency}`),
+          Btn('✕', 'x', () => {
+            this.#cart = this.#cart.filter((y) => y !== x)
+            this.#schedule()
+          }))
+      })
+      const total = this.#cart.reduce((n, x) => n + (this.#cats[x - 1]?.price ?? 0), 0)
+      const reserve = Btn(this.#cart.length ? `Reserve ${this.#cart.length} for ${total} ${ev.currency}` : 'Reserve', 'buy', () => this.#reserve({ seats: [...this.#cart] }))
+      reserve.disabled = !this.#cart.length || !this.#onSale() || !!this.#busy
+      kids.push(h('h3', '', `Your selection${this.#cart.length ? ` (${this.#cart.length} of ${MAX_CART})` : ''}`),
+        items.length ? h('div', 'cart', ...items) : h('p', 'dim', this.#onSale() ? `Pick up to ${MAX_CART} seats on the map, or take the best seat of a category.` : 'Seats cannot be bought now.'),
+        this.#email, reserve)
+      if (o?.state === 'confirmed') kids.push(h('div', 'answer ok', `Paid: ${o.seats.length} ticket${o.seats.length > 1 ? 's' : ''} for ${o.total} ${o.currency}, below.`))
+      if (o?.state === 'released') kids.push(h('div', 'answer no', o.why === 'expired' ? 'Your hold ran out; the seats went back on sale.' : 'Your order was cancelled.'))
     }
+    if (this.#busy) kids.push(h('div', 'answer wait', this.#busy))
+    if (this.#error) kids.push(h('div', 'answer no', this.#error))
+    if (this.#refused.length) kids.push(h('div', 'answers', ...this.#refused.map((t) => h('div', 'answer no', t))))
     this.#cartBox.replaceChildren(...kids)
   }
 
   #renderMine(ev: Event) {
     const svc = this.#svc
-    const mine = [...svc.owner].filter(([, who]) => who === svc.name).map(([s]) => s).sort((a, b) => a - b)
+    const mine = [...svc.owner].filter(([seat, who]) => who === svc.name && !svc.held.has(seat)).map(([s]) => s).sort((a, b) => a - b)
     const price = svc.tally(ev.id).price
     const total = mine.reduce((n, s) => n + (price.get(s) ?? 0), 0)
     this.#mine.replaceChildren(h('h3', '', 'Your tickets'),

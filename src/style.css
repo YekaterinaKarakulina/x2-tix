@@ -478,3 +478,39 @@ body {
     overflow: visible;
   }
 }
+
+.seat.mine.held {
+  stroke: var(--mine);
+  stroke-width: 2;
+  stroke-dasharray: 2 2;
+  fill: #5a4a1a;
+}
+
+.side input.email {
+  width: 100%;
+  margin-top: 8px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font: inherit;
+}
+
+.cart-row.total {
+  font-weight: 700;
+}
+
+.hold-left {
+  color: var(--mine);
+  margin: 8px 0 0;
+}
+
+.hold-left.out {
+  color: var(--clash);
+}
+
+.side button.small + .small,
+.side button.buy + .small {
+  margin-top: 6px;
+}

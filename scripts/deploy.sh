@@ -14,6 +14,7 @@ pnpm typecheck
 pnpm test
 pnpm build
 pnpm build:office
+pnpm build:front
 rsync -a --delete dist/ "$host:/srv/x2-tix/"
 echo "deploy: the page is live on $host:/srv/x2-tix"
 if rsync -a -i --checksum dist-office/boxoffice.mjs "$host:/opt/x2-tix/boxoffice.mjs" | grep -q .; then
@@ -23,4 +24,11 @@ else
     ssh "$host" systemctl start x2-tix
     echo "deploy: the box office is unchanged"
 fi
-ssh "$host" 'sleep 5; systemctl is-active x2-tix >/dev/null && journalctl -u x2-tix -o cat -n 20 | grep -E "tix\.(resume|fail)" | tail -1'
+if rsync -a -i --checksum dist-office/front.mjs "$host:/opt/x2-tix/front.mjs" | grep -q .; then
+    ssh "$host" systemctl restart x2-tix-front
+    echo "deploy: the front changed and restarted"
+else
+    ssh "$host" systemctl start x2-tix-front
+    echo "deploy: the front is unchanged"
+fi
+ssh "$host" 'sleep 5; systemctl is-active x2-tix >/dev/null && journalctl -u x2-tix -o cat -n 20 | grep -E "tix\.(resume|fail)" | tail -1; journalctl -u x2-tix-front -o cat -n 20 | grep -E "front\.(listen|error)|tix\.fail" | tail -1'

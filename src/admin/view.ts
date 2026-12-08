@@ -189,7 +189,7 @@ export class AdminView {
     const age = s ? Math.round((now - s.at) / 1000) : -1
     const cards = h('div', { class: 'cards' },
       this.#card('Sold', s ? `${s.sold} / ${s.cap}` : '–', s && s.cap ? `${Math.round((100 * s.sold) / s.cap)}% of the seats on sale` : ''),
-      this.#card('Left', s ? String(s.cap - s.sold) : '–', 'seats on sale, free'),
+      this.#card('Left', s ? String(s.cap - s.sold - (s.held ?? 0)) : '–', s && s.held ? `free; ${s.held} more held for orders not paid yet` : 'seats on sale, free'),
       this.#card('Revenue', s ? money(s.revenue, ev.currency) : '–', s ? `${s.requests} requests answered, ${s.refused} refused, since the box office started` : ''),
       this.#card('Sales / minute', s ? String(perMin) : '–', 'seats sold in the last minute'),
       this.#card('Box office', age < 0 ? 'no counts' : age <= 35 ? 'running' : `silent ${age} s`,

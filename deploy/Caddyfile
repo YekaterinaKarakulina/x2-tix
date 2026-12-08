@@ -13,6 +13,10 @@ tix.2-29-187-39.sslip.io {
 	handle /.well-known/x2* {
 		reverse_proxy 127.0.0.1:3000
 	}
+	# the front, the one writer of buyers' requests
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3300
+	}
 	handle {
 		root * /srv/x2-tix
 		file_server

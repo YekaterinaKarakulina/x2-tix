@@ -1,0 +1,18 @@
+# The x2-tix front, /etc/systemd/system/x2-tix-front.service: the one writer of buyers' requests
+# (front/server.ts), on 127.0.0.1:3300, behind Caddy's /api.  It runs in a node container on the
+# host's network as the X2 user front, with its key for the proofs of work and the contacts.  It
+# exits on any failure and rebuilds its orders from the streams when systemd starts it again.
+[Unit]
+Description=x2-tix front
+Wants=x2.service
+After=x2.service
+
+[Service]
+Restart=always
+RestartSec=3
+ExecStartPre=-/usr/bin/podman rm -f x2-tix-front
+ExecStart=/usr/bin/podman run --rm --init --name x2-tix-front --log-driver=none --network host -v /opt/x2-tix/front.mjs:/app/front.mjs:ro -v /etc/x2-tix/front.token:/run/x2-tix/token:ro -v /etc/x2-tix/front.key:/run/x2-tix/key:ro -e X2TOKEN_FILE=/run/x2-tix/token -e FRONT_KEY_FILE=/run/x2-tix/key -e FRONT_PAYMENT=demo docker.io/library/node:24-slim node /app/front.mjs
+ExecStop=/usr/bin/podman stop -t 5 x2-tix-front
+
+[Install]
+WantedBy=multi-user.target

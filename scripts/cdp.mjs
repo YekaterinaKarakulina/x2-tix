@@ -4,7 +4,7 @@
 // every wait has a time limit.
 
 import { spawn } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -71,10 +71,11 @@ export async function Browser(name, w = 1500, h = 1000) {
     click: (text) => js(`(() => { const b = [...document.querySelectorAll('button, li, a')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)})); if (!b) return false; b.click(); return true })()`),
     // set the input under the field labelled LABEL to VALUE; false when there is none
     fill: (label, value) => js(`(() => { const f = [...document.querySelectorAll('label.field')].find((l) => l.querySelector('span').textContent === ${JSON.stringify(label)}); const i = f && f.querySelector('input'); if (!i) return false; i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true })()`),
-    // write a screenshot to FILE when DIR is set
+    // write a screenshot to FILE when DIR is set, making DIR when it is missing
     shot: async (dir, file) => {
       if (!dir) return
       const r = await send('Page.captureScreenshot', { format: 'png' })
+      mkdirSync(dir, { recursive: true })
       writeFileSync(path.join(dir, file), Buffer.from(r.result.data, 'base64'))
     },
     close: () => {
