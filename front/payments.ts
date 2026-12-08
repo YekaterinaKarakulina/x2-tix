@@ -11,7 +11,7 @@
 // To add a provider, implement PaymentAdapter in a file of its own and name it in ADAPTERS:
 //
 //   start: create the provider's payment for order.total in order.currency, with order.id in
-//          its metadata and FRONT_URL/?event=<event>&order=<id> as the return address, and
+//          its metadata and https://<site>/?event=<event>&order=<id> as the return address, and
 //          return { redirect: <the provider's page> }
 //   webhook: check the provider's signature on the body with its secret, and return
 //          { order: <the id from the metadata>, paid: <whether the payment succeeded> }, or null
