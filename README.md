@@ -2,11 +2,11 @@
 
 x2-tix sells tickets to events (a concert, a match), each in its own hall of up to 5000 seats,
 on [X2](https://github.com/algox2/x2sdk) streams.  An operator writes each event to the catalog:
-its hall, its price categories, which seats fall in each, and whether the sale is open.  A buyer opens the
-event's page, picks seats or asks for the best free one, and the front (`front/`) writes a
-request to hold them for ten minutes while the buyer pays.  The
-box office (`office/`) reads the requests in stream order, sells each seat to the first request
-that names it free at its category's price, and writes one answer per request.  Two buyers who
+its hall, its price categories, which seats fall in each, and whether the sale is open.  A
+buyer opens the event's page, picks seats or asks for the best free one, and the front
+(`front/`) writes a request to hold them for ten minutes while the buyer pays.  The box office
+(`office/`) reads the requests in stream order, holds each seat for the first request that
+names it free at its category's price, and writes one answer per request.  Two buyers who
 reach for one seat at once get one seat and one refusal, since the stream puts one request first.
 
 Live: https://tix.2-29-187-39.sslip.io
@@ -32,24 +32,36 @@ Live: https://tix.2-29-187-39.sslip.io
 - The browser keeps a device name in local storage (`fan-` and five letters), and each order
   with its claim, so they stay across visits.  There is no sign-in: the email is the
   contact for the receipt, and the front counts the buyer's limit by it.
+- The buyers' site and the admin page share one colour scheme: a deep navy ground, a sky-blue
+  accent (titles, the stage, the PDF ticket's band) and gold for the buyer's own seats.  It is
+  the variables at the top of `src/style.css` and `src/admin/style.css`; a seat takes its
+  category's colour, which the event sets.
 
 ![The home page: the events on sale](docs/home.png)
 
-![NOVA's hall: each free seat in its price's colour, the prices, the cart, the tickets](docs/hall.png)
-
 ![An order of two seats held for ten minutes, with its total, Pay and Cancel](docs/checkout.png)
+
+![An event's hall after a purchase: each free seat in its price's colour, the buyer's seats gold, their tickets](docs/hall.png)
 
 ![My orders: a cancelled order and two paid ones, with links to their e-tickets](docs/orders.png)
 
 ![E-tickets: a card per seat with the event, the seat and a QR code of the check's address](docs/tickets.png)
 
+![A page of the tickets' PDF: the event, the seat, the price and the QR code](docs/ticket-pdf.png)
+
+![The check of a ticket's QR code: valid, with the event and the seat](docs/check.png)
+
+[A sample of the tickets' PDF](docs/tickets.pdf), from the run of `buyer-e2e.mjs` that took these
+pictures.
+
 `scripts/buyer-e2e.mjs` walks the site in headless Chrome: the home page's card, two seats
 reserved and paid, the best VIP seat, a reserved seat cancelled and free again, four seats more
 refused by the buyer's limit, a reload that keeps the tickets, the seats left on the home page,
-My orders, the e-tickets and their PDF, a check of a ticket and of an altered one, and a cancel without the
-order's claim, which the front refuses.
+My orders, the e-tickets and their PDF, a check of a ticket and of an altered one, and a cancel
+without the order's claim, which the front refuses.
 
-Next: entry at the door recorded once per ticket, and the tickets sent by email.
+Next: entry at the door recorded once per ticket, the tickets sent by email, and a payment
+provider in place of `demo`.
 
 ### Checkout and bots
 
@@ -59,8 +71,8 @@ and writes none.  A purchase takes three steps:
 
 1. **Challenge**: the page asks for a proof-of-work puzzle and solves it in the browser
    (`src/pow.ts`): the number below 60000 whose sha256 with the puzzle's salt equals the
-   puzzle's hash, about 30000 hashes, a fraction of a second in a browser.  The front signs each puzzle with its key, takes a
-   solution once, and only within five minutes.
+   puzzle's hash, about 30000 hashes, a fraction of a second in a browser.  The front signs
+   each puzzle with its key, takes a solution once, and only within five minutes.
 2. **Hold**: the front checks the solution, that the sale is open, at most 20 holds a minute
    from one address, and at most 6 seats of an event per buyer, held and bought, counted by
    the device and by the email, whichever has more.  It then writes a hold, and the box office
@@ -98,7 +110,8 @@ To take real payments with Stripe:
 
 1. Add `front/stripe.ts` with an adapter `stripe`, and name it in `ADAPTERS`.  `start` creates
    a Checkout Session for `order.total` in `order.currency`, with `order.id` in its metadata
-   and `https://<site>/?event=<event>&order=<id>` as the success and cancel address, and returns its URL.
+   and `https://<site>/?event=<event>&order=<id>` as the success and cancel address, and
+   returns its URL.
    `webhook` checks the `Stripe-Signature` header with the endpoint's secret, and turns
    `checkout.session.completed` into `{ order, paid: true }` and
    `checkout.session.expired` into `{ order, paid: false }`.
@@ -127,11 +140,11 @@ keeps it in the tab.  It asks the operator's name once, for the journal.
   before Save.
 - **Layout**: each event has its own hall (`src/layout.ts`): sections nearest the stage first,
   each with a name, a place (front, left, right, back), rows and seats in a row, up to 5000 seats.
-  Start from a preset (Arena 1000, Club 300, Theatre 978, Stadium 3200) or from the hall of another
-  event out of the archive, then change it.  Seats number in the layout's order, so the best free seat is the one
-  nearest the stage.  The layout holds from the first version out of draft: the box office
-  passes over a later one, so a seat number never moves under a ticket sold.  An event written
-  before layouts sells in the Arena of `src/hall.ts`.
+  Start from a preset (Arena 1000, Club 300, Theatre 978, Stadium 3200) or from the hall of
+  another event out of the archive, then change it.  Seats number in the layout's order, so
+  the best free seat is the one nearest the stage.  The layout holds from the first version
+  out of draft: the box office passes over a later one, so a seat number never moves under a
+  ticket sold.  An event written before layouts sells in the Arena of `src/hall.ts`.
 - **Dashboard**: sold and left, revenue, sales in the last minute, each category's share, the
   seats sold over time, and when the box office last started; and the buttons that open,
   pause, resume and close the sale.
@@ -144,8 +157,8 @@ keeps it in the tab.  It asks the operator's name once, for the journal.
 ![The editor of a new event: categories, rules, the seat map in their colours](docs/admin-editor.png)
 
 `scripts/admin-e2e.mjs` walks it in headless Chrome against a live server: it creates an event,
-opens the sale, reserves and pays for a seat on the buyers' page, checks the dashboard's count and revenue,
-pauses and closes the sale, checks the journal, and archives its event.
+opens the sale, reserves and pays for a seat on the buyers' page, checks the dashboard's count
+and revenue, pauses and closes the sale, checks the journal, and archives its event.
 
 ### Streams
 
@@ -156,9 +169,9 @@ pauses and closes the sale, checks the journal, and archives its event.
 | `/public/tix/reply`   | tix (box office) | one answer per request: the seat held, the order settled      |
 | `/public/tix/stats`   | tix (box office) | each event's counts, each second: sold, held, revenue         |
 
-- `src/model.ts` defines an event: kind, title, date, venue, currency, its hall's layout, price categories, rules
-  that put a section (and optionally a range of its rows) into a category, and the sale state:
-  draft, on_sale, paused, closed.  A seat no rule covers is not for sale.
+- `src/model.ts` defines an event: kind, title, date, venue, currency, its hall's layout, price
+  categories, rules that put a section (and optionally a range of its rows) into a category,
+  and the sale state: draft, on_sale, paused, closed.  A seat no rule covers is not for sale.
 - `src/tixmsg.ts` defines the messages: an 8-byte header and a JSON body of a fixed key order
   and version; `office/hall.test.ts` holds their bytes.  The streams also hold the records of
   the app's first version (binary, types 2041 to 2045), which no reader takes now.
@@ -166,11 +179,11 @@ pauses and closes the sale, checks the journal, and archives its event.
 ### The box office
 
 The reply stream is the box office's record of what it did, in order.  A box office that
-starts reads it to its eof and holds every seat sold, and held, reads the catalog to its eof, then reads
-the request stream from its start: it passes over each request the replies answered, in order,
-and decides every later one live.  It exits on any failure, a lost connection among them, and
-systemd starts it again; a crash between a decision and its reply leaves no reply, so the
-restart decides that request again, and no seat sells twice.  `office/hall.test.ts` checks a
+starts reads it to its eof and holds every seat sold or held, reads the catalog to its eof,
+then reads the request stream from its start: it passes over each request the replies
+answered, in order, and decides every later one live.  It exits on any failure, a lost
+connection among them, and systemd starts it again; a crash between a decision and its reply
+leaves no reply, so the restart decides that request again, and no seat sells twice.  `office/hall.test.ts` checks a
 crash after every prefix of the replies, with two events, state changes and a price change
 among the requests.
 
@@ -203,6 +216,8 @@ among the requests.
 | `scripts/shot.mjs`      | screenshots a live page in headless Chrome once it connects      |
 | `scripts/admin-e2e.mjs` | walks the admin page and a purchase in headless Chrome           |
 | `scripts/buyer-e2e.mjs` | walks the buyers' site in headless Chrome; `cdp.mjs` drives it   |
+| `docs/`                 | the README's pictures and a sample PDF, which the e2e runs write |
+| `public/fonts/`         | the PDF's fonts, DejaVu Sans cut to Latin and Cyrillic           |
 | `deploy/`               | units `x2`, `x2-tix`, `x2-tix-front`, their scripts,             |
 |                         | `tix-init.sh`, Caddyfile, `tix`                                  |
 
@@ -226,9 +241,10 @@ so and names `scripts/sdk-update.sh`).  The app guards an upgrade so:
   message types leaves the streams' records readable.
 - The X2 server promises nothing about reading an instance an older server wrote; a server of
   a new image may start from an empty instance.
-- Unattended upgrades run needrestart, which lists `x2`, `x2-tix` and `x2-tix-front` after a library they use
-  moved but restarts neither (`deploy/needrestart-x2.conf`): on the live instance X2 does not
-  stop within its unit's 60 s, and podman then kills it.  Restart them by hand.
+- Unattended upgrades run needrestart, which lists `x2`, `x2-tix` and `x2-tix-front` after a
+  library they use moved but restarts none of them (`deploy/needrestart-x2.conf`): on the live
+  instance X2 does not stop within its unit's 60 s, and podman then kills it.  Restart them by
+  hand.
 - The server pulls from ghcr.io with the login in `/root/.config/containers/auth.json`
   (`podman login --authfile /root/.config/containers/auth.json ghcr.io`); podman's default
   file lives in `/run`, which a reboot empties.
@@ -240,8 +256,11 @@ systemd service `x2` (`deploy/x2.service`, `x2-run.sh`, `x2-entry.sh`).  The pod
 `x2temp` holds the instance directory, and the container starts X2 with `x2sup -temp -reusefs`,
 so streams survive a restart and a reboot.  The box office runs in a `node:24-slim` container
 as the systemd service `x2-tix`, and the front in another as `x2-tix-front`, on
-`127.0.0.1:3300` with its key in `/etc/x2-tix/front.key`.  X2 listens on `127.0.0.1:3000` alone; Caddy serves the
-console at https://2-29-187-39.sslip.io and the page at https://tix.2-29-187-39.sslip.io.
+`127.0.0.1:3300` with its key in `/etc/x2-tix/front.key`.  X2 listens on `127.0.0.1:3000`
+alone; Caddy serves the console at https://2-29-187-39.sslip.io and the page at
+https://tix.2-29-187-39.sslip.io.  Caddy marks the pages and fonts `no-cache`, so a browser
+asks again on every visit and sees a deploy at its next load, and the assets, whose names hold
+their content's hash, cacheable for a year.
 
 **Known issue: the live X2 does not stop.**  On the live instance, a SIGTERM reaches
 `x2-entry.sh`, `x2sup -stop` signals the supervisor, which ends the sessions of every user but
@@ -274,9 +293,10 @@ pnpm test                    # the box office's decisions and recovery, the mess
 scripts/itest.sh             # a whole sale on a separate X2 of the pinned image
 scripts/setup.sh             # prepare a server; a second run changes nothing
 scripts/deploy.sh            # check, build and publish the page, the box office and the front
-node scripts/shot.mjs "https://tix.2-29-187-39.sslip.io/?event=nova" docs/hall.png 1440 900 2500
 node scripts/buyer-e2e.mjs https://tix.2-29-187-39.sslip.io/ <event on sale, nothing sold> docs
+mutool draw -r 110 -o docs/ticket-pdf.png docs/tickets.pdf 1   # the PDF's first page, for the README
 ADMIN_URL=$(ssh root@2.29.187.39 tix adminlink) node scripts/admin-e2e.mjs docs   # and its shots
+node scripts/shot.mjs "https://tix.2-29-187-39.sslip.io/?event=nova" nova.png 1440 900 2500
 ```
 
 On the server, `tix` runs the operator's commands:

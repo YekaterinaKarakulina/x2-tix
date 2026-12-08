@@ -22,8 +22,9 @@
 // 13. The check page of a ticket's code says valid, with its seat; of an altered code, not valid.
 // 14. The front refuses to cancel a paid order for a caller with its id and device but no claim,
 //     and the order stays paid.
-// It writes screenshots of the home page, the event's page, My orders, the e-tickets and the
-// check, and the tickets' PDF, to the shots dir when given, and exits 1 on the first step that fails.
+// It writes the README's pictures to the shots dir when given: home.png, checkout.png (an order
+// held), hall.png (the event's page with the buyer's tickets), orders.png, tickets.png,
+// check.png, and tickets.pdf; and exits 1 on the first step that fails.
 
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -88,7 +89,7 @@ await js(`[...document.querySelectorAll('.cat-row')].find((r) => r.textContent.s
 await until(`${cart}.includes('Your order: 1 seat held') && ${cart}.includes('Floor, row 1, seat 1')`, 'the best VIP seat was not held', 30000)
 await press('Pay 180 EUR (demo)')
 await until(`${tickets} === '3 tickets260 EUR'`, 'the VIP seat did not make 3 tickets of 260 EUR')
-await shot(shots, 'event.png')
+await shot(shots, 'hall.png')
 step(6, 'the best VIP seat, Floor, row 1, seat 1, paid: 3 tickets, 260 EUR')
 
 const [one] = await pickBack(1)
