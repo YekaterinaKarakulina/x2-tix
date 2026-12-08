@@ -19,8 +19,15 @@ Live: https://tix.2-29-187-39.sslip.io
   sold and held seats grey and the buyer's own gold; the prices with the seats left in each and
   a Best seat button; a cart of up to 6 seats picked on the map, an email and Reserve; the
   order, held with the time left, Pay and Cancel; and the buyer's tickets.
-- The browser keeps a device name in local storage (`fan-` and five letters), and its order
-  and tickets under it, so they stay across visits.  There is no sign-in: the email is the
+- **My orders** (`/?orders`): every order this browser made, newest first: the event, the
+  seats, the total and how it stands, with a link to a paid order's e-tickets.
+- **E-tickets** (`/?tickets=<order>`): a card per seat of a paid order, with the event, the
+  seat, the price and a QR code; Print gives one card a page.
+- **Ticket check** (`/?check=<code>`): the address a ticket's QR code holds.  Door staff scan
+  it with a phone's camera, and the page says whether the ticket is valid, for which event and
+  seat.  The check records nothing, so a copy of a ticket checks valid as often as the original.
+- The browser keeps a device name in local storage (`fan-` and five letters), and each order
+  with its claim, so they stay across visits.  There is no sign-in: the email is the
   contact for the receipt, and the front counts the buyer's limit by it.
 
 ![The home page: the events on sale](docs/home.png)
@@ -29,11 +36,17 @@ Live: https://tix.2-29-187-39.sslip.io
 
 ![An order of two seats held for ten minutes, with its total, Pay and Cancel](docs/checkout.png)
 
+![My orders: a cancelled order and two paid ones, with links to their e-tickets](docs/orders.png)
+
+![E-tickets: a card per seat with the event, the seat and a QR code of the check's address](docs/tickets.png)
+
 `scripts/buyer-e2e.mjs` walks the site in headless Chrome: the home page's card, two seats
 reserved and paid, the best VIP seat, a reserved seat cancelled and free again, four seats more
-refused by the buyer's limit, a reload that keeps the tickets, and the seats left on the home page.
+refused by the buyer's limit, a reload that keeps the tickets, the seats left on the home page,
+My orders, the e-tickets, a check of a ticket and of an altered one, and a cancel without the
+order's claim, which the front refuses.
 
-Next: a page of the buyer's orders, and e-tickets with a QR code.
+Next: entry at the door recorded once per ticket, and the tickets sent by email.
 
 ### Checkout and bots
 
@@ -56,6 +69,11 @@ and writes none.  A purchase takes three steps:
 - The proof of work makes each hold cost a bot that work; the limits cap what one
   device, address or email takes.  A bot with many addresses and emails still gets through:
   a captcha service, a verified email, or a payment card per buyer narrows it further.
+- The streams are public, so an order's id and device prove nothing.  The front answers a
+  hold with the order's claim, a keyed hash of its id, and takes pay, cancel and the order's
+  view only with it; the browser keeps it, and the streams never carry it.  A ticket's code is
+  `<event>.<seat>.<order>.<signature>`, signed with the front's key: the check takes one whose
+  signature holds and whose order holds its seat, paid.
 - The front checks no email: it keeps the address in memory for the receipt, and writes only
   its keyed hash to the streams.
 - A restart of the front reads the request and reply streams again, so its orders, holds and
@@ -163,12 +181,14 @@ among the requests.
 
 | Path                    | What it holds                                                    |
 |-------------------------|------------------------------------------------------------------|
-| `src/`                  | the buyers' site: `home.ts`, `view.ts` (an event), `service.ts`; |
+| `src/`                  | the buyers' site: `home.ts`, `view.ts` (an event), `service.ts`, |
+|                         | `orders.ts` (My orders, e-tickets, the check), `pow.ts`;         |
 |                         | `model.ts`, `tixmsg.ts`, `layout.ts` (halls), `hall.ts` (Arena)  |
 | `src/admin/`, `admin/`  | the admin page: `service.ts` (catalog, stats, saves), `view.ts`  |
 | `src/x2.ts`             | the app's one door to the SDK: no other file imports `vendor/`   |
 | `office/`               | the box office: `hall.ts` decides and recovers, `main.ts` runs it |
-| `front/`                | the front: `server.ts`, `pow.ts`, `orders.ts` (limits, expiry),  |
+| `front/`                | the front: `server.ts`, `pow.ts`, `orders.ts` (limits, expiry,   |
+|                         | claims, tickets),                                                |
 |                         | `payments.ts` (the adapter seam and `demo`)                      |
 | `vendor/x2sdk/`         | the X2 TypeScript client; `VERSION` pins its image and protocol  |
 | `examples/`             | events to write to the catalog: `nova.json`                      |

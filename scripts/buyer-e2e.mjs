@@ -16,8 +16,13 @@
 // 8. Four seats more than the buyer's 3: the front refuses, at most 6 a buyer.
 // 9. A reload keeps the 3 tickets: the browser buys under the same account.
 // 10. The home page counts 997 of 1000 seats left.
-// It writes screenshots of the home page and the event's page to the shots dir when given, and
-// exits 1 on the first step that fails.
+// 11. My orders lists the three orders, newest first: released (cancelled), paid, paid.
+// 12. The first order's e-tickets: two cards, each with its seat and a QR code.
+// 13. The check page of a ticket's code says valid, with its seat; of an altered code, not valid.
+// 14. The front refuses to cancel a paid order for a caller with its id and device but no claim,
+//     and the order stays paid.
+// It writes screenshots of the home page, the event's page, My orders, the e-tickets and the
+// check to the shots dir when given, and exits 1 on the first step that fails.
 
 import { Browser } from './cdp.mjs'
 
@@ -39,6 +44,7 @@ step(1, 'the home page lists the event: from 40 EUR, 1000 of 1000 seats left')
 
 await js(`(${card}).click()`)
 await until(`document.querySelectorAll('.cat-row').length === 5 && document.querySelector('.status')?.textContent === 'live'`, 'the event’s page does not show five prices')
+const title = await js(`document.querySelector('.artist').textContent`)
 step(2, 'the event’s page shows five prices')
 
 // free back-stand seats, by the colour of their category: click N of them, return their numbers
@@ -98,6 +104,41 @@ step(9, 'a reload keeps the 3 tickets')
 await navigate(base)
 await until(`(${card})?.textContent.includes('997 of 1000 seats left')`, 'the home page does not count 997 seats left')
 step(10, 'the home page counts 997 of 1000 seats left')
+
+await navigate(`${base}?orders`)
+const states = `[...document.querySelectorAll('.order .total span:first-child')].map((e) => e.textContent).join('|')`
+await until(`${states} === 'Released (cancelled)|Paid|Paid'`, `My orders does not list released, paid, paid: ${await js(states)}`)
+await until(`[...document.querySelectorAll('.order .ec-when')].every((e) => e.textContent.includes('2026'))`, 'My orders does not give the events’ dates')
+await shot(shots, 'orders.png')
+step(11, 'My orders lists the three orders: released (cancelled), paid, paid')
+
+const first = await js(`[...document.querySelectorAll('.order a.go-link')].map((a) => a.getAttribute('href')).pop()`)
+if (!first?.startsWith('?tickets=')) fail(`the first order has no e-tickets link: ${first}`)
+await navigate(`${base}${first}`)
+await until(`document.querySelectorAll('.eticket svg.qr').length === 2`, 'the e-tickets page does not draw two tickets with QR codes')
+await until(`[...document.querySelectorAll('.eticket')].every((e) => e.textContent.includes(${JSON.stringify(title)}) && e.textContent.includes('Back stands · 40 EUR'))`, 'the e-tickets do not name the event and the category')
+const codes = await js(`[...document.querySelectorAll('.et-code')].map((e) => e.textContent)`)
+const seat = await js(`document.querySelector('.et-seat').textContent`)
+if (!/^.+\.\d+\.o[0-9a-f]{16}\.[0-9a-f]{20}$/.test(codes[0])) fail(`a ticket's code is malformed: ${codes[0]}`)
+await shot(shots, 'tickets.png')
+step(12, `two e-tickets with QR codes, the first ${seat}`)
+
+await navigate(`${base}?check=${encodeURIComponent(codes[0])}`)
+await until(`document.querySelector('.check.good')?.textContent.includes('Valid ticket') && document.querySelector('.check.good .et-seat')?.textContent === ${JSON.stringify(seat)}`, 'the check does not say the ticket is valid for its seat')
+await shot(shots, 'check.png')
+const forged = codes[0].replace(/\.(\d+)\./, (_, n) => `.${Number(n) + 1}.`)
+await navigate(`${base}?check=${encodeURIComponent(forged)}`)
+await until(`document.querySelector('.check.bad')?.textContent.includes('not a ticket of this box office')`, 'the check takes an altered code')
+step(13, `the check says valid for ${seat}, and not valid for an altered code`)
+
+const order = codes[0].split('.')[2]
+const device = await js(`localStorage.getItem('x2tix.account')`)
+const cancel = await js(`fetch('api/cancel', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ order: ${JSON.stringify(order)}, device: ${JSON.stringify(device)} }) }).then(async (r) => r.status + ' ' + (await r.json()).error)`)
+if (cancel !== '404 no such order, or not yours') fail(`a cancel without the claim answered ${cancel}`)
+const claim = await js(`JSON.parse(localStorage.getItem('x2tix.orders')).find((o) => o.order === ${JSON.stringify(order)}).claim`)
+const still = await js(`fetch('api/order?order=${order}&claim=' + ${JSON.stringify(claim)}).then((r) => r.json()).then((o) => o.state)`)
+if (still !== 'confirmed') fail(`the order is ${still} after a cancel without its claim`)
+step(14, 'a cancel with the order and device but no claim: 404, and the order stays paid')
 
 console.log('buyer-e2e: PASS')
 close()

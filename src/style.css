@@ -514,3 +514,183 @@ body {
 .side button.buy + .small {
   margin-top: 6px;
 }
+
+/* My orders, e-tickets and the ticket check (orders.ts) */
+.orders-link {
+  margin-left: auto;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 14px;
+  padding: 3px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.orders-link:hover,
+.go-link:hover {
+  border-color: var(--mine);
+}
+
+.go-link {
+  display: inline-block;
+  margin-top: 10px;
+  color: var(--mine);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.orders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.order-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.order.released {
+  opacity: 0.55;
+}
+
+.ticket-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 16px 0;
+}
+
+.ticket-tools button {
+  font: inherit;
+  font-size: 14px;
+  padding: 4px 16px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.tickets {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.eticket {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  max-width: 720px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--stage);
+  border-radius: 14px;
+  padding: 18px 22px;
+}
+
+.et-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.et-seat {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--mine);
+  margin-top: 8px;
+}
+
+.et-code {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--dim);
+  word-break: break-all;
+  margin-top: 6px;
+}
+
+.qr {
+  width: 180px;
+  height: 180px;
+  flex: none;
+  border-radius: 6px;
+}
+
+.check {
+  max-width: 520px;
+  margin: 40px auto;
+  padding: 28px;
+  border-radius: 16px;
+  border: 2px solid var(--line);
+  background: var(--panel);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.check.good {
+  border-color: var(--fan);
+}
+
+.check.bad {
+  border-color: var(--clash);
+}
+
+.check-mark {
+  font-size: 34px;
+  font-weight: 800;
+}
+
+.check.good .check-mark {
+  color: var(--fan);
+}
+
+.check.bad .check-mark {
+  color: var(--clash);
+}
+
+@media print {
+  body {
+    background: #fff;
+    color: #000;
+  }
+
+  .head,
+  .ticket-tools {
+    display: none;
+  }
+
+  .eticket {
+    break-inside: avoid;
+    break-after: page;
+    background: #fff;
+    color: #000;
+    border-color: #000;
+  }
+
+  .eticket .dim,
+  .et-code {
+    color: #333;
+  }
+}
+
+@media (max-width: 600px) {
+  .eticket {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .qr {
+    width: 220px;
+    height: 220px;
+    align-self: center;
+  }
+}

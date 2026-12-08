@@ -9,9 +9,10 @@
 //
 // A buyer asks the front (front/server.ts) over HTTP, since only the front writes requests:
 // reserve() solves a proof of work (pow.ts) and holds the seats for an order, pay() pays it
-// through the front's payment adapter, cancel() releases it.  The site remembers the buyer's
-// order of each event in local storage, so a reload goes on with it.  The buyer's account is
-// this browser's: fan- and five letters, kept in local storage.
+// through the front's payment adapter, cancel() releases it.  The front answers a hold with the
+// order's claim, the one proof of its buyer, and the site keeps each order with its claim in
+// local storage (SavedOrders), so a reload goes on with it and My orders lists it.  The buyer's
+// account is this browser's: fan- and five letters, kept in local storage.
 
 import { Client, EndText, FetchFlags, MessagesOf, readStream, TAIL, type ClientEvent, type Refusal, type StreamRead } from './x2'
 import { EventOf, HeldOf, OrderOf, SoldOf, type Reason } from './tixmsg'
@@ -40,10 +41,50 @@ export interface Order {
   why: string
   expires: number
   currency: string
-  seats: { seat: number; label: string; category: string; price: number }[]
+  seats: { seat: number; label: string; category: string; price: number; code?: string }[] // code: a paid seat's ticket
   total: number
+  claim?: string // in the answer to the hold alone
   refused?: { want: number; reason: Reason }[]
 }
+
+// An order this browser made, as local storage keeps it, newest first: its id, its claim, its
+// event, and when it was made.  The list keeps the newest MAX_SAVED.
+export interface SavedOrder {
+  order: string
+  claim: string
+  event: string
+  at: number
+}
+const ORDERS_KEY = 'x2tix.orders'
+const MAX_SAVED = 200
+
+export function SavedOrders(): SavedOrder[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(ORDERS_KEY) ?? '[]')
+    return Array.isArray(v) ? v.filter((x) => x && typeof x.order === 'string' && typeof x.claim === 'string' && typeof x.event === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function SaveOrder(o: SavedOrder) {
+  localStorage.setItem(ORDERS_KEY, JSON.stringify([o, ...SavedOrders().filter((x) => x.order !== o.order)].slice(0, MAX_SAVED)))
+}
+
+// How saved order S stands, as the front tells it; rejects with the front's reason.
+export function FetchOrder(s: Pick<SavedOrder, 'order' | 'claim'>): Promise<Order> {
+  return Api<Order>(`order?order=${encodeURIComponent(s.order)}&claim=${encodeURIComponent(s.claim)}`)
+}
+
+// The front's check of ticket CODE: good, with its event and seat, or the reason it is not.
+export type Checked =
+  | { ok: true; event: string; seat: number; order: string; category: string; price: number; title: string; date: string; venue: string; currency: string; label: string }
+  | { ok: false; why: string }
+export function CheckTicket(code: string): Promise<Checked> {
+  return Api<Checked>('check', { code })
+}
+
+const ClaimOf = (order: string) => SavedOrders().find((x) => x.order === order)?.claim ?? ''
 
 // What the replies record of one event: each held or sold seat's buyer, the held ones, the
 // prices, and the counts.
@@ -151,6 +192,7 @@ export class Service {
     if (!this.event) throw new Error('no event')
     const pow = await Solve(await Api<Challenge>('challenge'))
     const order = await Api<Order>('hold', { event: this.event.id, ...want, email, device: this.name, pow })
+    if (order.seats.length && order.claim) SaveOrder({ order: order.order, claim: order.claim, event: order.event, at: Date.now() })
     this.#setOrder(order.seats.length ? order : null)
     return order
   }
@@ -159,7 +201,7 @@ export class Service {
   // takes the buyer there.
   async pay(): Promise<void> {
     if (!this.order) return
-    const r = await Api<Order & { redirect?: string }>('pay', { order: this.order.order, device: this.name })
+    const r = await Api<Order & { redirect?: string }>('pay', { order: this.order.order, claim: ClaimOf(this.order.order) })
     if (r.redirect) {
       location.href = r.redirect
       return
@@ -170,13 +212,13 @@ export class Service {
   // Release the order's seats.
   async cancel(): Promise<void> {
     if (!this.order) return
-    this.#setOrder(await Api<Order>('cancel', { order: this.order.order, device: this.name }))
+    this.#setOrder(await Api<Order>('cancel', { order: this.order.order, claim: ClaimOf(this.order.order) }))
   }
 
   // Ask the front how order ID stands, as after a reload or a provider's page.
   async refresh(id: string): Promise<void> {
     try {
-      this.#setOrder(await Api<Order>(`order?order=${encodeURIComponent(id)}&device=${encodeURIComponent(this.name)}`))
+      this.#setOrder(await FetchOrder({ order: id, claim: ClaimOf(id) }))
     } catch {
       this.#setOrder(null)
     }

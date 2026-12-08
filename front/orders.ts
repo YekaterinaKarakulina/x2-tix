@@ -6,9 +6,12 @@
 // OrderMsg, on the reply stream) for the seats an order holds and whether it was confirmed or
 // released.  A start reads both streams from their start, so the book survives a restart.  From
 // the book the front takes the seats a buyer has in an event, held or bought, which its limit
-// caps, and the holds whose time ran out, which it releases.
+// caps, the holds whose time ran out, which it releases, and whether a ticket is good.
+//
+// The streams are public, so an order's id and device prove nothing.  The front proves an
+// order's buyer by the order's claim and a ticket by its code, both made with the front's key.
 
-import { createHmac } from 'node:crypto'
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { HeldOf, HoldOf, OrderOf, type HoldMsg } from '../src/tixmsg'
 
 export const MAX_PER_BUYER = 6 // seats a buyer may have in one event, held and bought together
@@ -29,6 +32,42 @@ export interface FrontOrder {
 export function Contact(key: string, email: string): string {
   return createHmac('sha256', key).update(email.trim().toLowerCase()).digest('hex').slice(0, 24)
 }
+
+const Mac = (key: string, text: string) => createHmac('sha256', key).update(text).digest('hex')
+
+// Whether texts A and B are equal, in a time that tells nothing of where they differ.
+export function SameText(a: string, b: string): boolean {
+  const x = Buffer.from(a), y = Buffer.from(b)
+  return x.length === y.length && timingSafeEqual(x, y)
+}
+
+// The claim of ORDER: the secret that proves a caller is the order's buyer.  The front gives it
+// in its answer to the hold alone; the streams name the order, never its claim.
+export function Claim(key: string, order: string): string {
+  return Mac(key, `claim\n${order}`).slice(0, 32)
+}
+
+// A ticket: the code of SEAT of EVENT sold to ORDER, <event>.<seat>.<order>.<signature>; the
+// signature is 80 bits of a keyed hash, which no one without KEY forges.
+export interface Ticket {
+  event: string
+  seat: number
+  order: string
+}
+export function TicketCode(key: string, t: Ticket): string {
+  const body = `${t.event}.${t.seat}.${t.order}`
+  return `${body}.${Mac(key, `ticket\n${body}`).slice(0, 20)}`
+}
+// The ticket CODE names, or null when CODE is malformed or KEY did not sign it.
+export function ReadTicket(key: string, code: string): Ticket | null {
+  const m = /^([a-z0-9][a-z0-9-]{0,39})\.([1-9][0-9]{0,5})\.(o[0-9a-f]{16})\.[0-9a-f]{20}$/.exec(code)
+  if (!m) return null
+  const t = { event: m[1], seat: Number(m[2]), order: m[3] }
+  return SameText(TicketCode(key, t), code) ? t : null
+}
+
+// The answer to a ticket's check: good, with the seat it admits to, or the reason it is not.
+export type Checked = ({ ok: true } & Ticket & { category: string; price: number }) | { ok: false; why: string }
 
 export class OrderBook {
   orders = new Map<string, FrontOrder>()
@@ -73,6 +112,18 @@ export class OrderBook {
       if (contact && o.contact === contact) byContact += o.seats.length
     }
     return Math.max(byAccount, byContact)
+  }
+
+  // Check ticket CODE: KEY signed it, and its order still holds its seat, paid.
+  check(key: string, code: string): Checked {
+    const t = ReadTicket(key, code)
+    if (!t) return { ok: false, why: 'not a ticket of this box office' }
+    const o = this.orders.get(t.order)
+    const s = o?.event === t.event ? o.seats.find((x) => x.seat === t.seat) : undefined
+    if (!o || !s) return { ok: false, why: 'no such ticket' }
+    if (o.state === 'held') return { ok: false, why: 'the order is not paid' }
+    if (o.state === 'released') return { ok: false, why: `the order was released (${o.why})` }
+    return { ok: true, ...t, category: s.category, price: s.price }
   }
 
   // The orders that hold seats past their time at NOW.

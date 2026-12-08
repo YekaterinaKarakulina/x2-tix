@@ -19,10 +19,11 @@
 // The buyers' page of one event: the hall with every free seat in its price category's colour,
 // the categories with their prices and seats left, the cart, and the buyer's tickets.
 //
-// A click on a free seat puts it in the cart, or takes it out, up to MAX_CART seats; Buy asks
-// the box office for each seat of the cart, and the cart's place shows each answer: the seat
-// is the buyer's at its price, or someone was first.  Best seat asks for the free seat nearest
-// the stage of one category.  A seat sold to someone else turns grey, the buyer's own gold.  A
+// A click on a free seat puts it in the cart, or takes it out, up to MAX_CART seats; Reserve
+// asks the front to hold the cart's seats for an order, and Best seat the free seat nearest the
+// stage of one category.  The cart's place then shows the order: its seats, total and time
+// left, Pay and Cancel, and each seat refused because someone was first; a paid order links to
+// its e-tickets (orders.ts).  A seat sold to someone else turns grey, the buyer's own gold.  A
 // sale flashes its seat, and a refused request for a named seat pulses it red, so two buyers who
 // reach for one seat see who was first.  On a narrow screen the whole hall is too small to tap,
 // so the first tap zooms into the tapped section and the next one picks.
@@ -39,7 +40,7 @@ const SeatLabel = (n: number) => LabelIn(G, n)
 const SeatOf = (n: number) => SeatIn(G, n)
 import { SeatCategories, type Category, type Event } from './model'
 import type { Service } from './service'
-import { WhenText } from './home'
+import { OrdersLink, WhenText } from './home'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const NARROW_PX = 720 // below this width a tap on the whole hall zooms into a section
@@ -118,7 +119,7 @@ export class EventView {
     this.#when = h('span', 'venue')
     const home = h('a', 'home-link', '← All events')
     home.setAttribute('href', './')
-    root.append(h('header', 'head', h('div', 'title', home, this.#title, this.#when), this.#status))
+    root.append(h('header', 'head', h('div', 'title', home, this.#title, this.#when), OrdersLink(), this.#status))
     this.#banner = h('div', 'banner')
     root.append(this.#banner)
 
@@ -358,7 +359,11 @@ export class EventView {
       kids.push(h('h3', '', `Your selection${this.#cart.length ? ` (${this.#cart.length} of ${MAX_CART})` : ''}`),
         items.length ? h('div', 'cart', ...items) : h('p', 'dim', this.#onSale() ? `Pick up to ${MAX_CART} seats on the map, or take the best seat of a category.` : 'Seats cannot be bought now.'),
         this.#email, reserve)
-      if (o?.state === 'confirmed') kids.push(h('div', 'answer ok', `Paid: ${o.seats.length} ticket${o.seats.length > 1 ? 's' : ''} for ${o.total} ${o.currency}, below.`))
+      if (o?.state === 'confirmed') {
+        const link = h('a', 'go-link', 'Your e-tickets →')
+        link.setAttribute('href', `?tickets=${encodeURIComponent(o.order)}`)
+        kids.push(h('div', 'answer ok', `Paid: ${o.seats.length} ticket${o.seats.length > 1 ? 's' : ''} for ${o.total} ${o.currency}, below.`), link)
+      }
       if (o?.state === 'released') kids.push(h('div', 'answer no', o.why === 'expired' ? 'Your hold ran out; the seats went back on sale.' : 'Your order was cancelled.'))
     }
     if (this.#busy) kids.push(h('div', 'answer wait', this.#busy))

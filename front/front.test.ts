@@ -7,11 +7,14 @@
 // 3. Check that the book counts a buyer's seats held and bought by device and by contact, the
 //    larger of the two, leaving out a released order.
 // 4. Check that the book's expired orders are the held ones with seats past their time.
+// 5. Check that an order's claim and a ticket's code depend on the key, that a ticket of a paid
+//    order checks good with its seat, and that a forged, altered, unpaid or released one is
+//    refused with its reason.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Issue, Solve, Spent } from './pow'
-import { Contact, OrderBook } from './orders'
+import { Claim, Contact, OrderBook, ReadTicket, TicketCode } from './orders'
 import { HeldRecord, HoldRecord, OrderRecord, type Action } from '../src/tixmsg'
 
 const KEY = 'k'.repeat(40)
@@ -83,4 +86,30 @@ test('4. the expired orders are the held ones with seats past their time', () =>
   assert.deepEqual(book.expired(50).map((o) => o.id), ['o2'])
   book.request(hold('o4', 9, 'tab', 'zed', 10)) // held nothing: the box office refused it
   assert.deepEqual(book.expired(1000).map((o) => o.id), ['o2'])
+})
+
+test('5. a ticket of a paid order checks good; a forged, altered, unpaid or released one does not', () => {
+  const [paid, open, gone] = ['o00000000000000a1', 'o00000000000000b2', 'o00000000000000c3']
+  const book = new OrderBook()
+  for (const [order, seat] of [[paid, 7], [paid, 8], [open, 9], [gone, 10]] as const) {
+    book.request(hold(order, seat, 'phone', 'ann', 100))
+    book.reply(held(order, seat, 'phone', 100))
+  }
+  book.reply(settled(paid, 'confirm', [7, 8]))
+  book.reply(settled(gone, 'release', [10]))
+  assert.match(Claim(KEY, paid), /^[0-9a-f]{32}$/)
+  assert.notEqual(Claim(KEY, paid), Claim('j'.repeat(40), paid))
+  assert.notEqual(Claim(KEY, paid), Claim(KEY, open))
+  const code = TicketCode(KEY, { event: 'nova', seat: 7, order: paid })
+  assert.equal(code.split('.').length, 4)
+  assert.deepEqual(ReadTicket(KEY, code), { event: 'nova', seat: 7, order: paid })
+  assert.deepEqual(book.check(KEY, code), { ok: true, event: 'nova', seat: 7, order: paid, category: 'vip', price: 10 })
+  const why = (c: string) => (book.check(KEY, c) as { why: string }).why
+  assert.equal(why(TicketCode('j'.repeat(40), { event: 'nova', seat: 7, order: paid })), 'not a ticket of this box office')
+  assert.equal(why(code.replace('nova.7.', 'nova.8.')), 'not a ticket of this box office')
+  assert.equal(why(`${code} `), 'not a ticket of this box office')
+  assert.equal(why(TicketCode(KEY, { event: 'nova', seat: 9, order: paid })), 'no such ticket')
+  assert.equal(why(TicketCode(KEY, { event: 'gaga', seat: 7, order: paid })), 'no such ticket')
+  assert.equal(why(TicketCode(KEY, { event: 'nova', seat: 9, order: open })), 'the order is not paid')
+  assert.equal(why(TicketCode(KEY, { event: 'nova', seat: 10, order: gone })), 'the order was released (expired)')
 })

@@ -3,16 +3,24 @@
 //
 //   GET  /api/challenge                     a proof-of-work challenge (pow.ts)
 //   POST /api/hold     {event, seats | best: {category, n}, email, device, pow}
-//                                           hold seats for a new order; answers the seats held and refused
-//   POST /api/pay      {order, device}      pay the order through the payment adapter (payments.ts)
-//   POST /api/cancel   {order, device}      release the order's seats
-//   GET  /api/order?order=&device=          the order and how it stands
+//                                           hold seats for a new order; answers the seats held and
+//                                           refused, and the order's claim
+//   POST /api/pay      {order, claim}       pay the order through the payment adapter (payments.ts)
+//   POST /api/cancel   {order, claim}       release the order's seats
+//   GET  /api/order?order=&claim=           the order and how it stands; a paid one with its tickets
+//   POST /api/check    {code}               whether a ticket is good, and the seat it admits to
 //   POST /api/payments/<adapter>/webhook    the provider tells an order's outcome
+//
+// The claim, a keyed hash of the order's id (orders.ts), is the one proof of an order's buyer:
+// the browser that held the order keeps it, and the streams never carry it.  A paid order's
+// seats each carry a ticket's code, which the buyers' page draws as a QR code of the address
+// ?check=<code>; the check needs no claim, and tells only the event and the seat.
 //
 // A hold checks, in order: the request's form, the proof of work, that the event is on sale, the
 // rate of holds from one address, and the buyer's limit: at most MAX_PER_BUYER seats in an event,
 // held and bought, by the device and by the email's keyed hash, whichever has more.  The front
-// releases each order whose hold ran out (HOLD_MS), every few seconds.  The email lives in the
+// releases each order whose hold ran out (HOLD_MS), every few seconds.  Checks are capped at
+// CHECK_RATE a minute from one address.  The email lives in the
 // front's memory alone, for the payment's receipt; the address never leaves the front.
 //
 // It starts from the streams: the request stream to its eof for its orders' buyers, the reply
@@ -34,7 +42,7 @@ import { LabelIn } from '../src/hall'
 import { GeometryOf } from '../src/layout'
 import type { Event } from '../src/model'
 import { Issue, Spent } from './pow'
-import { Contact, MAX_PER_BUYER, OrderBook, type FrontOrder } from './orders'
+import { Claim, Contact, MAX_PER_BUYER, OrderBook, SameText, TicketCode, type FrontOrder } from './orders'
 import { ADAPTERS } from './payments'
 
 const REQ = '/public/tix/req'
@@ -45,6 +53,7 @@ const HOST = process.env.FRONT_HOST ?? '127.0.0.1'
 const HOLD_MS = Number(process.env.FRONT_HOLD_MS ?? 10 * 60 * 1000)
 const ANSWER_MS = 10000 // how long a request waits for the box office's answers
 const RATE = 20 // holds a minute from one address
+const CHECK_RATE = 120 // ticket checks a minute from one address
 const MAX_BODY = 16 * 1024
 
 function Key(): string {
@@ -111,6 +120,15 @@ async function Main() {
   const releasing = new Set<string>()
   const spent = new Spent()
   const rate = new Map<string, number[]>()
+  const checks = new Map<string, number[]>()
+
+  // Count one more call from address IP in the last minute of RATES, and refuse past MAX.
+  const limit = (rates: Map<string, number[]>, ip: string, max: number, what: string) => {
+    const now = Date.now()
+    const recent = (rates.get(ip) ?? []).filter((t) => t > now - 60000)
+    if (recent.length >= max) throw new HttpError(429, `too many ${what} from your address; wait a minute`)
+    rates.set(ip, [...recent, now])
+  }
 
   // Write RECORDS, each with its nonce, and settle with the answer to each, in order; a missing
   // answer after ANSWER_MS is an error.
@@ -141,14 +159,14 @@ async function Main() {
     const g = GeometryOf(ev?.layout)
     return {
       order: o.id, event: o.event, state: o.state, why: o.why, expires: o.expires, currency: ev?.currency ?? '',
-      seats: o.seats.map((s) => ({ ...s, label: LabelIn(g, s.seat) })),
+      seats: o.seats.map((s) => ({ ...s, label: LabelIn(g, s.seat), ...(o.state === 'confirmed' ? { code: TicketCode(key, { event: o.event, seat: s.seat, order: o.id }) } : {}) })),
       total: o.seats.reduce((n, s) => n + s.price, 0),
     }
   }
 
   const mine = (body: Record<string, unknown>): FrontOrder => {
     const o = book.orders.get(String(body.order ?? ''))
-    if (!o || o.account !== body.device) throw new HttpError(404, 'no such order of this device')
+    if (!o || !SameText(Claim(key, o.id), String(body.claim ?? ''))) throw new HttpError(404, 'no such order, or not yours')
     return o
   }
 
@@ -169,10 +187,8 @@ async function Main() {
     const ev = events.get(event)
     if (!ev) throw new HttpError(404, 'no such event')
     if (ev.state !== 'on_sale') throw new HttpError(409, 'the sale is not open')
+    limit(rate, ip, RATE, 'holds')
     const now = Date.now()
-    const recent = (rate.get(ip) ?? []).filter((t) => t > now - 60000)
-    if (recent.length >= RATE) throw new HttpError(429, 'too many holds from your address; wait a minute')
-    rate.set(ip, [...recent, now])
     const contact = Contact(key, email)
     const have = book.have(event, device, contact)
     if (have + n > MAX_PER_BUYER) throw new HttpError(429, `a buyer may have at most ${MAX_PER_BUYER} seats of an event; you have ${have}`)
@@ -190,7 +206,7 @@ async function Main() {
     const held = (await ask(records)).map((p) => HeldOf(p)!) as HeldMsg[]
     const o = book.orders.get(order)!
     Log(`front.hold  order:${order}  event:${event}  held:${held.filter((x) => x.ok).length}/${held.length}`)
-    return { ...view(o), refused: held.filter((x) => !x.ok).map((x) => ({ want: x.want, reason: x.reason })) }
+    return { ...view(o), claim: Claim(key, order), refused: held.filter((x) => !x.ok).map((x) => ({ want: x.want, reason: x.reason })) }
   }
 
   const pay = async (body: Record<string, unknown>) => {
@@ -212,6 +228,14 @@ async function Main() {
     if (o.state !== 'held') throw new HttpError(409, `the order is ${o.state}`)
     await settle(o, 'release', 'cancelled')
     return view(o)
+  }
+
+  const check = (body: Record<string, unknown>, ip: string) => {
+    limit(checks, ip, CHECK_RATE, 'checks')
+    const r = book.check(key, String(body.code ?? '').trim())
+    if (!r.ok) return r
+    const ev = events.get(r.event)
+    return { ...r, category: ev?.categories.find((c) => c.id === r.category)?.name ?? r.category, title: ev?.title ?? r.event, date: ev?.date ?? '', venue: ev?.venue ?? '', currency: ev?.currency ?? '', label: LabelIn(GeometryOf(ev?.layout), r.seat) }
   }
 
   const webhook = async (name: string, raw: Buffer, headers: IncomingMessage['headers']) => {
@@ -262,7 +286,8 @@ async function Main() {
       else if (req.method === 'POST' && url.pathname === '/api/hold') send(200, await hold(json(), ip))
       else if (req.method === 'POST' && url.pathname === '/api/pay') send(200, await pay(json()))
       else if (req.method === 'POST' && url.pathname === '/api/cancel') send(200, await cancel(json()))
-      else if (req.method === 'GET' && url.pathname === '/api/order') send(200, view(mine({ order: url.searchParams.get('order'), device: url.searchParams.get('device') })))
+      else if (req.method === 'GET' && url.pathname === '/api/order') send(200, view(mine({ order: url.searchParams.get('order'), claim: url.searchParams.get('claim') })))
+      else if (req.method === 'POST' && url.pathname === '/api/check') send(200, check(json(), ip))
       else if (req.method === 'POST' && hook) send(200, await webhook(hook[1], raw, req.headers))
       else throw new HttpError(404, 'no such route')
     } catch (e) {

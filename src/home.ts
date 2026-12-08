@@ -11,10 +11,17 @@ import type { Service } from './service'
 
 const KIND_ICON: Record<string, string> = { concert: '♪', match: '⚽', theatre: '🎭', other: '★' }
 
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const ret = document.createElement(tag)
   if (cls) ret.className = cls
   ret.append(...kids)
+  return ret
+}
+
+// The link to the buyer's orders, at the right of a page's header.
+export function OrdersLink(): HTMLAnchorElement {
+  const ret = h('a', 'orders-link', 'My orders')
+  ret.setAttribute('href', '?orders')
   return ret
 }
 
@@ -53,7 +60,7 @@ export class HomeView {
     this.#status = h('span', 'status')
     this.#list = h('div', 'event-cards')
     root.append(
-      h('header', 'head', h('div', 'title', h('span', 'artist', 'x2-tix'), h('span', 'venue', 'Tickets')), this.#status),
+      h('header', 'head', h('div', 'title', h('span', 'artist', 'x2-tix'), h('span', 'venue', 'Tickets')), OrdersLink(), this.#status),
       h('h2', 'section-title', 'On sale'),
       this.#list,
     )
