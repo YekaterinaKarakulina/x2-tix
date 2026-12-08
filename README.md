@@ -22,7 +22,10 @@ Live: https://tix.2-29-187-39.sslip.io
 - **My orders** (`/?orders`): every order this browser made, newest first: the event, the
   seats, the total and how it stands, with a link to a paid order's e-tickets.
 - **E-tickets** (`/?tickets=<order>`): a card per seat of a paid order, with the event, the
-  seat, the price and a QR code; Print gives one card a page.
+  seat, the price and a QR code; Print gives one card a page.  Download PDF, here and on each
+  paid order of My orders, saves the tickets as a PDF, one A6 page a seat, which the browser
+  makes from the order (`src/ticketpdf.ts`, jsPDF) in DejaVu Sans, cut to Latin and Cyrillic
+  (`public/fonts`, with its license).
 - **Ticket check** (`/?check=<code>`): the address a ticket's QR code holds.  Door staff scan
   it with a phone's camera, and the page says whether the ticket is valid, for which event and
   seat.  The check records nothing, so a copy of a ticket checks valid as often as the original.
@@ -43,7 +46,7 @@ Live: https://tix.2-29-187-39.sslip.io
 `scripts/buyer-e2e.mjs` walks the site in headless Chrome: the home page's card, two seats
 reserved and paid, the best VIP seat, a reserved seat cancelled and free again, four seats more
 refused by the buyer's limit, a reload that keeps the tickets, the seats left on the home page,
-My orders, the e-tickets, a check of a ticket and of an altered one, and a cancel without the
+My orders, the e-tickets and their PDF, a check of a ticket and of an altered one, and a cancel without the
 order's claim, which the front refuses.
 
 Next: entry at the door recorded once per ticket, and the tickets sent by email.
@@ -182,7 +185,8 @@ among the requests.
 | Path                    | What it holds                                                    |
 |-------------------------|------------------------------------------------------------------|
 | `src/`                  | the buyers' site: `home.ts`, `view.ts` (an event), `service.ts`, |
-|                         | `orders.ts` (My orders, e-tickets, the check), `pow.ts`;         |
+|                         | `orders.ts` (My orders, e-tickets, the check), `qr.ts`,          |
+|                         | `ticketpdf.ts` (the PDF), `pow.ts`;                              |
 |                         | `model.ts`, `tixmsg.ts`, `layout.ts` (halls), `hall.ts` (Arena)  |
 | `src/admin/`, `admin/`  | the admin page: `service.ts` (catalog, stats, saves), `view.ts`  |
 | `src/x2.ts`             | the app's one door to the SDK: no other file imports `vendor/`   |

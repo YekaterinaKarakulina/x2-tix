@@ -5,14 +5,16 @@
 // the front tells it: the event, the seats, the total and how it stands, with a link to the
 // tickets of a paid one and back to the event of a held one.  The tickets page draws a card per
 // seat of a paid order: the event, the seat, the price and a QR code of the address
-// ?check=<code>, and prints one card a page.  Door staff scan the code with a phone's camera:
+// ?check=<code>, and prints one card a page.  Download PDF, on both pages, makes the tickets'
+// PDF in the browser (ticketpdf.ts).  Door staff scan the code with a phone's camera:
 // the check page asks the front whether the ticket is good and shows the event and the seat.
 // The check records nothing, so a copy of a ticket checks good as often as the original.
 
-import qrcode from 'qrcode-generator'
 import { CheckTicket, FetchOrder, SavedOrders, type Checked, type Order, type SavedOrder, type Service } from './service'
 import type { Event } from './model'
 import { h, WhenText } from './home'
+import { CheckUrl, QrSvg } from './qr'
+import { DownloadTickets } from './ticketpdf'
 
 const STATE_TEXT: Record<Order['state'], string> = { held: 'Held, not paid', confirmed: 'Paid', released: 'Released' }
 
@@ -28,30 +30,25 @@ function Link(text: string, href: string, cls = 'go-link'): HTMLAnchorElement {
   return a
 }
 
-// A QR code of TEXT as an SVG, black on white with a four-module margin.
-export function QrSvg(text: string): SVGSVGElement {
-  const q = qrcode(0, 'M')
-  q.addData(text)
-  q.make()
-  const n = q.getModuleCount()
-  const size = n + 8
-  let d = ''
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + 4} ${r + 4}h1v1h-1z`
-  const ns = 'http://www.w3.org/2000/svg'
-  const svg = document.createElementNS(ns, 'svg')
-  svg.setAttribute('viewBox', `0 0 ${size} ${size}`)
-  svg.setAttribute('class', 'qr')
-  svg.setAttribute('shape-rendering', 'crispEdges')
-  svg.innerHTML = `<rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/>`
-  return svg
-}
-
-// The address a ticket's QR code holds: this site's check page of CODE.
-export function CheckUrl(code: string): string {
-  return `${location.origin}${location.pathname}?check=${encodeURIComponent(code)}`
-}
-
 const CategoryName = (ev: Event | undefined, id: string) => ev?.categories.find((c) => c.id === id)?.name ?? id
+
+// A button that downloads paid order O's tickets as a PDF, and says so when that fails.
+function PdfButton(svc: Service, o: Order): HTMLElement {
+  const b = h('button', 'pdf', 'Download PDF')
+  const why = h('span', 'answer no', '')
+  b.onclick = () => {
+    b.disabled = true
+    b.textContent = 'Making the PDF…'
+    why.textContent = ''
+    DownloadTickets(o, svc.events.get(o.event), (id) => CategoryName(svc.events.get(o.event), id))
+      .catch((e) => (why.textContent = `The PDF failed: ${e instanceof Error ? e.message : e}`))
+      .finally(() => {
+        b.disabled = false
+        b.textContent = 'Download PDF'
+      })
+  }
+  return h('span', 'pdf-box', b, why)
+}
 
 // Redraw at most once a frame when SVC changes.
 function Redraw(svc: Service, render: () => void) {
@@ -98,7 +95,7 @@ export class OrdersView {
       const card = h('section', `side-card order ${got.state}`, head,
         h('div', 'cart', ...got.seats.map((x) => h('div', 'cart-row', h('span', '', x.label), h('span', 'dim', CategoryName(ev, x.category)), h('span', '', `${x.price} ${got.currency}`)))),
         h('div', 'cart-row total', h('span', '', `${STATE_TEXT[got.state]}${got.state === 'released' && got.why ? ` (${got.why})` : ''}`), h('span', '', `${got.total} ${got.currency}`)))
-      if (got.state === 'confirmed') card.append(Link('E-tickets →', `?tickets=${encodeURIComponent(s.order)}`))
+      if (got.state === 'confirmed') card.append(h('div', 'order-links', Link('E-tickets →', `?tickets=${encodeURIComponent(s.order)}`), PdfButton(svc, got)))
       if (got.state === 'held') card.append(Link('Pay or cancel →', `?event=${encodeURIComponent(s.event)}`))
       return card
     }))
@@ -107,12 +104,13 @@ export class OrdersView {
 
 export class TicketsView {
   readonly #body = h('div', 'tickets')
+  readonly #pdf = h('span', '')
   #got: Order | string | undefined
 
   constructor(root: HTMLElement, svc: Service, order: string) {
     const print = h('button', 'small', 'Print')
     print.onclick = () => window.print()
-    root.append(Header('E-tickets'), h('div', 'ticket-tools', Link('← My orders', '?orders', 'home-link'), print), this.#body)
+    root.append(Header('E-tickets'), h('div', 'ticket-tools', Link('← My orders', '?orders', 'home-link'), h('span', 'tool-buttons', this.#pdf, print)), this.#body)
     document.title = 'x2-tix: e-tickets'
     const schedule = Redraw(svc, () => this.#render(svc))
     const s = SavedOrders().find((x) => x.order === order)
@@ -133,6 +131,7 @@ export class TicketsView {
     if (typeof o === 'string') return this.#body.replaceChildren(h('p', 'answer no', `No tickets: ${o}.`))
     if (o.state !== 'confirmed') return this.#body.replaceChildren(h('p', 'answer no', `No tickets: the order is ${STATE_TEXT[o.state].toLowerCase()}.`))
     const ev = svc.events.get(o.event)
+    if (!this.#pdf.firstChild) this.#pdf.append(PdfButton(svc, o))
     this.#body.replaceChildren(...o.seats.map((x) => h('article', 'eticket',
       h('div', 'et-info',
         h('div', 'ec-kind', 'Ticket'),

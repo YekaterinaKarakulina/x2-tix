@@ -564,7 +564,30 @@ body {
   margin: 16px 0;
 }
 
-.ticket-tools button {
+.tool-buttons,
+.order-links {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.order-links {
+  margin-top: 10px;
+}
+
+.order-links .go-link {
+  margin-top: 0;
+}
+
+.pdf-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ticket-tools button,
+button.pdf {
   font: inherit;
   font-size: 14px;
   padding: 4px 16px;

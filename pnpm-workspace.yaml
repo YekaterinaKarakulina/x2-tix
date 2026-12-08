@@ -1,2 +1,3 @@
 allowBuilds:
+  core-js: false # its install script prints a banner; jspdf runs without it
   esbuild: true

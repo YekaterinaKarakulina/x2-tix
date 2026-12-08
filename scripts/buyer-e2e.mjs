@@ -17,13 +17,17 @@
 // 9. A reload keeps the 3 tickets: the browser buys under the same account.
 // 10. The home page counts 997 of 1000 seats left.
 // 11. My orders lists the three orders, newest first: released (cancelled), paid, paid.
-// 12. The first order's e-tickets: two cards, each with its seat and a QR code.
+// 12. The first order's e-tickets: two cards, each with its seat and a QR code; Download PDF
+//     saves a PDF of two pages.
 // 13. The check page of a ticket's code says valid, with its seat; of an altered code, not valid.
 // 14. The front refuses to cancel a paid order for a caller with its id and device but no claim,
 //     and the order stays paid.
 // It writes screenshots of the home page, the event's page, My orders, the e-tickets and the
-// check to the shots dir when given, and exits 1 on the first step that fails.
+// check, and the tickets' PDF, to the shots dir when given, and exits 1 on the first step that fails.
 
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { Browser } from './cdp.mjs'
 
 const [site, id, shots = ''] = process.argv.slice(2)
@@ -32,7 +36,9 @@ if (!site || !id) {
   process.exit(1)
 }
 const base = site.endsWith('/') ? site : `${site}/`
-const { js, until, fail, navigate, close, shot } = await Browser('buyer-e2e', 1500, 950)
+const { send, js, until, fail, navigate, close, shot } = await Browser('buyer-e2e', 1500, 950)
+const downloads = mkdtempSync(path.join(tmpdir(), 'buyer-e2e-dl-'))
+await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
 const step = (n, text) => console.log(`buyer-e2e: ${n}. ${text}`)
 const card = `[...document.querySelectorAll('.event-card')].find((c) => c.getAttribute('href') === '?event=${id}')`
 const answers = `[...document.querySelectorAll('.answer.ok')].map((a) => a.textContent)`
@@ -121,7 +127,21 @@ const codes = await js(`[...document.querySelectorAll('.et-code')].map((e) => e.
 const seat = await js(`document.querySelector('.et-seat').textContent`)
 if (!/^.+\.\d+\.o[0-9a-f]{16}\.[0-9a-f]{20}$/.test(codes[0])) fail(`a ticket's code is malformed: ${codes[0]}`)
 await shot(shots, 'tickets.png')
-step(12, `two e-tickets with QR codes, the first ${seat}`)
+await js(`document.querySelector('.ticket-tools button.pdf').click()`)
+let pdf = ''
+for (const t0 = Date.now(); !pdf && Date.now() - t0 < 30000; await new Promise((r) => setTimeout(r, 300))) {
+  pdf = readdirSync(downloads).find((f) => f.endsWith('.pdf')) ?? ''
+}
+if (!pdf) fail(`Download PDF saved no file: ${await js(`document.querySelector('.pdf-box')?.textContent`)}`)
+const bytes = readFileSync(path.join(downloads, pdf)).toString('latin1')
+const pages = (bytes.match(/\/Type \/Page\b/g) ?? []).length
+if (!bytes.startsWith('%PDF-') || pages !== 2) fail(`the PDF ${pdf} is not a PDF of two pages: ${pages} pages`)
+if (shots) {
+  mkdirSync(shots, { recursive: true })
+  copyFileSync(path.join(downloads, pdf), path.join(shots, 'tickets.pdf'))
+}
+rmSync(downloads, { recursive: true })
+step(12, `two e-tickets with QR codes, the first ${seat}; ${pdf}, two pages`)
 
 await navigate(`${base}?check=${encodeURIComponent(codes[0])}`)
 await until(`document.querySelector('.check.good')?.textContent.includes('Valid ticket') && document.querySelector('.check.good .et-seat')?.textContent === ${JSON.stringify(seat)}`, 'the check does not say the ticket is valid for its seat')

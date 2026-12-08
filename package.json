@@ -23,6 +23,7 @@
     "vite": "^6.4.2"
   },
   "dependencies": {
+    "jspdf": "^4.2.1",
     "qrcode-generator": "^2.0.4"
   }
 }
