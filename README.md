@@ -40,9 +40,17 @@ keeps it in the tab.  It asks the operator's name once, for the journal.
 
 - **Events**: the list on the left; + New event starts a draft from a template of four
   categories by distance from the stage.
-- **Edit**: the fields, the price categories (name, price, colour), and the rules that put seats
-  into them, drawn on the seat map: pick a category as the brush and click a section, or give
-  a section a range of rows in the rules table.  The page lists what is wrong before Save.
+- **Edit**: the fields; the hall's layout; the price categories (name, price, colour); and the
+  rules that put seats into them, drawn on the seat map: pick a category as the brush and click
+  a section, or give a section a range of rows in the rules table.  The page lists what is wrong
+  before Save.
+- **Layout**: each event has its own hall (`src/layout.ts`): sections nearest the stage first,
+  each with a name, a place (front, left, right, back), rows and seats in a row, up to 5000 seats.
+  Start from a preset (Arena 1000, Club 300, Theatre 978, Stadium 3200) or from another event's
+  hall, then change it.  Seats number in the layout's order, so the best free seat is the one
+  nearest the stage.  The layout holds from the first version out of draft: the box office
+  passes over a later one, so a seat number never moves under a ticket sold.  An event written
+  before layouts sells in the Arena of `src/hall.ts`.
 - **Dashboard**: sold and left, revenue, sales in the last minute, each category's share, the
   seats sold over time, and when the box office last started; and the buttons that open,
   pause, resume and close the sale.
@@ -67,7 +75,7 @@ pauses and closes the sale, checks the journal, and archives its event.
 | `/public/tix/reply`   | tix (box office) | one answer per request: seat, category, price, or the reason  |
 | `/public/tix/stats`   | tix (box office) | each event's counts, each second: sold, capacity, revenue     |
 
-- `src/model.ts` defines an event: kind, title, date, venue, currency, price categories, rules
+- `src/model.ts` defines an event: kind, title, date, venue, currency, its hall's layout, price categories, rules
   that put a section (and optionally a range of its rows) into a category, and the sale state:
   draft, on_sale, paused, closed.  A seat no rule covers is not for sale.
 - `src/tixmsg.ts` defines the messages: an 8-byte header and a JSON body of a fixed key order
@@ -94,7 +102,7 @@ among the requests.
 | Path                    | What it holds                                                    |
 |-------------------------|------------------------------------------------------------------|
 | `src/`                  | the buyers' site: `home.ts`, `view.ts` (an event), `service.ts`; |
-|                         | `model.ts`, `tixmsg.ts`, `hall.ts` (the seat map)                |
+|                         | `model.ts`, `tixmsg.ts`, `layout.ts` (halls), `hall.ts` (Arena)  |
 | `src/admin/`, `admin/`  | the admin page: `service.ts` (catalog, stats, saves), `view.ts`  |
 | `src/x2.ts`             | the app's one door to the SDK: no other file imports `vendor/`   |
 | `office/`               | the box office: `hall.ts` decides and recovers, `main.ts` runs it |

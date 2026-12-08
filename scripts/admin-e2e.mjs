@@ -4,11 +4,11 @@
 //   ADMIN_URL=$(ssh root@<server> tix adminlink) node scripts/admin-e2e.mjs [shots dir]
 //
 // 1. The admin page signs in (#op=<token>&by=e2e) and goes live.
-// 2. + New event, a title and an id test-<time>, Create event: the event appears in the list,
-//    a draft, with the template's categories over the 1000 seats.
+// 2. + New event, a title and an id test-<time>, the Theatre preset (978 seats: Stalls, Circle,
+//    Balcony), Create event: the event appears in the list, a draft.
 // 3. Open sale (the confirm is accepted): the badge says On sale.
-// 4. The buyers' page of the event buys the best free seat: Floor, row 1, at the VIP price.
-// 5. The dashboard counts 1 of 1000 sold and the revenue of that seat.
+// 4. The buyers' page draws the theatre and buys the best free seat: Stalls, row 1, at 180.
+// 5. The dashboard counts 1 of 978 sold and the revenue of that seat.
 // 6. Pause, then Close sale: the journal lists four versions by e2e.
 // 7. Archive: a fresh admin page lists the event no more, and its archive does.
 // It writes screenshots of the dashboard and the editor to the shots dir when one is given, and
@@ -36,12 +36,15 @@ step(1, 'the admin page is live')
 if (!(await click('+ New event'))) fail('no + New event button')
 await until(`!!document.querySelector('.editor')`, 'the editor did not open')
 if (!(await fill('Title', `E2E check ${id}`)) || !(await fill('Id (in the address)', id))) fail('the title or id field is missing')
+const preset = await js(`(() => { const s = [...document.querySelectorAll('select')].find((x) => x.options[0]?.text === 'Start from…'); if (!s) return false; s.value = 'p:theatre'; s.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+if (!preset) fail('the editor offers no layout to start from')
+await until(`document.querySelector('.panel h3')?.textContent === 'Hall layout: 978 seats'`, 'the Theatre preset did not give 978 seats')
 await shot('admin-editor.png')
 if (!(await click('Create event'))) fail('no Create event button')
 await until(`[...document.querySelectorAll('.events li')].some((li) => li.textContent.includes(${JSON.stringify(id)}) || li.textContent.includes('E2E check ${id}'))`, 'the event did not appear in the list')
 if (!(await click(`E2E check ${id}`))) fail('the event in the list did not take a click')
 await until(`document.querySelector('.ev-head .badge')?.textContent === 'Draft'`, 'the new event is not a draft')
-step(2, `created ${id}, a draft`)
+step(2, `created ${id}, a draft in the Theatre layout`)
 
 if (!(await click('▶ Open sale'))) fail('no Open sale button')
 await until(`document.querySelector('.ev-head .badge')?.textContent === 'On sale'`, 'the sale did not open')
@@ -51,23 +54,24 @@ await navigate(`${base}?event=${id}`)
 await until(`document.querySelector('.status')?.textContent === 'live' && document.querySelector('.artist')?.textContent === 'E2E check ${id}'`, 'the buyers’ page did not show the event')
 await until(`[...document.querySelectorAll('.cat-row')].some((r) => r.textContent.startsWith('VIP') && !r.querySelector('button').disabled)`, 'the buyers\u2019 page shows no VIP seats to buy')
 await js(`[...document.querySelectorAll('.cat-row')].find((r) => r.textContent.startsWith('VIP')).querySelector('button').click()`)
-await until(`[...document.querySelectorAll('.answer.ok')].some((a) => a.textContent === 'Floor, row 1, seat 1: yours, 180 EUR')`, 'the buyer did not get Floor, row 1, seat 1 at 180 EUR')
-step(4, 'the buyer bought Floor, row 1, seat 1 for 180 EUR')
+await until(`document.querySelectorAll('circle.seat').length === 978`, 'the buyers\u2019 page does not draw the 978 seats of the theatre')
+await until(`[...document.querySelectorAll('.answer.ok')].some((a) => a.textContent === 'Stalls, row 1, seat 1: yours, 180 EUR')`, 'the buyer did not get Stalls, row 1, seat 1 at 180 EUR')
+step(4, 'the buyers\u2019 page draws the theatre; the buyer bought Stalls, row 1, seat 1 for 180 EUR')
 
 await navigate(`${base}admin/`)
 await until(`document.querySelector('.status')?.textContent === 'live'`, 'the admin page did not come back live')
 await until(`[...document.querySelectorAll('.events li')].some((li) => li.textContent.startsWith('E2E check ${id}'))`, 'the event is not in the list')
 if (!(await click(`E2E check ${id}`))) fail('the event in the list did not take a click')
-const sold = `[...document.querySelectorAll('.card')].some((c) => c.textContent.startsWith('Sold1 / 1000'))`
+const sold = `[...document.querySelectorAll('.card')].some((c) => c.textContent.startsWith('Sold1 / 978'))`
 for (const t0 = Date.now(); !(await js(sold)); await sleep(500)) {
   if (Date.now() - t0 > 40000) {
     const seen = await js(`JSON.stringify({ stats: [...window.admin.stats].map(([k, v]) => [k, v.length, v.at(-1)?.sold]), status: window.admin.status, cards: [...document.querySelectorAll('.card')].map((c) => c.textContent) })`)
-    fail(`the dashboard does not count 1 of 1000 sold; the page holds ${seen}`)
+    fail(`the dashboard does not count 1 of 978 sold; the page holds ${seen}`)
   }
 }
 await until(`[...document.querySelectorAll('.card')].some((c) => c.textContent.startsWith('Revenue180 EUR'))`, 'the dashboard does not count 180 EUR')
 await shot('admin-dashboard.png')
-step(5, 'the dashboard counts 1 of 1000 sold, 180 EUR')
+step(5, 'the dashboard counts 1 of 978 sold, 180 EUR')
 
 if (!(await click('⏸ Pause'))) fail('no Pause button')
 await until(`document.querySelector('.ev-head .badge')?.textContent === 'Paused'`, 'the sale did not pause')

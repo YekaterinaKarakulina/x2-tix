@@ -14,12 +14,21 @@
 // 9. Check that each message encodes to its fixed bytes, decodes back, and that a body of an
 //    unknown version reads as no message.
 // 10. Check that no file of the app but src/x2.ts imports vendor/x2sdk.
+// 11. Check that each preset layout builds its seats in the layout's order, every seat at a
+//     place of its own, and no two sections overlapping.
+// 12. Check that an event of its own layout sells its best seat in the layout's order, refuses
+//     a seat past its last, and that Problems refuses a rule naming a section it lacks.
+// 13. Check that a layout holds from the first version out of draft, and that a crash after each
+//     prefix of the replies of such a sale resumes with the same replies.
+// 14. Check that LayoutProblems refuses a hall of too many seats and a name used twice.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { BoxOffice, Count, Replay } from './hall'
 import { SEATS } from '../src/hall'
+import { Build, LayoutProblems, PRESETS, Total, type Layout } from '../src/layout'
+import { Problems } from '../src/model'
 import type { Event, SaleState } from '../src/model'
 import { BuyOf, BuyRecord, EventOf, EventRecord, SoldOf, SoldRecord, StatsOf, StatsRecord } from '../src/tixmsg'
 
@@ -209,4 +218,66 @@ test('10. no file of the app but src/x2.ts imports vendor/x2sdk', () => {
     }
   }
   assert.deepEqual(offenders, [])
+})
+
+test('11. each preset builds its seats in order, each at its own place, no sections overlapping', () => {
+  for (const p of PRESETS) {
+    const g = Build(p.layout)
+    assert.equal(g.seats.length, Total(p.layout), p.id)
+    assert.deepEqual(g.seats.map((x) => x.number), g.seats.map((_, i) => i + 1), p.id)
+    const first = p.layout.sections[0], last = p.layout.sections.at(-1)!
+    assert.deepEqual([g.seats[0].section.name, g.seats[0].row, g.seats[0].pos], [first.name, 1, 1], p.id)
+    assert.deepEqual([g.seats.at(-1)!.section.name, g.seats.at(-1)!.row, g.seats.at(-1)!.pos], [last.name, last.rows, last.perRow], p.id)
+    assert.equal(new Set(g.seats.map((x) => `${x.x},${x.y}`)).size, g.seats.length, `${p.id}: two seats at one place`)
+    const boxes = [...g.sections.values()]
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j]
+      const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+      assert.ok(apart, `${p.id}: ${a.name} overlaps ${b.name}`)
+    }
+    assert.ok(g.seats.every((x) => x.x > 0 && x.y > 0 && x.x < g.viewW && x.y < g.viewH), `${p.id}: a seat off the drawing`)
+  }
+})
+
+// A theatre: Stalls (15 x 30) nearest the stage, then Circle (8 x 36), then Balcony (6 x 40).
+const THEATRE = PRESETS.find((p) => p.id === 'theatre')!.layout
+const play = (state: SaleState, layout: Layout = THEATRE): Event => Ev('play', state, {
+  layout,
+  categories: [{ id: 'front', name: 'Front stalls', price: 90, color: '#ffc83d' }, { id: 'up', name: 'Upstairs', price: 30, color: '#5b6fd6' }],
+  rules: [{ category: 'front', section: 'Stalls', rows: [1, 5] }, { category: 'up', section: 'Circle' }, { category: 'up', section: 'Balcony' }],
+})
+
+test('12. an event of its own layout sells in its order and refuses a seat past its last', () => {
+  const out = Run(fresh(), [cat(play('on_sale')), buy(1, 'play', 0, 'a'), buy(2, 'play', 0, 'b', 'up'), buy(3, 'play', 978, 'c'), buy(4, 'play', 979, 'd'), buy(5, 'play', 200, 'e')])
+  // seat 451 is the Circle's first: the Stalls hold 450; 978 is the Balcony's last; 200 is row 7 of the Stalls, which no rule sells
+  assert.deepEqual(Text(out), ['a play:1 front 90', 'b play:451 up 30', 'c play:978 up 30', 'd play not_for_sale', 'e play not_for_sale'])
+  const bad = play('draft')
+  bad.rules = [...bad.rules, { category: 'up', section: 'Floor' }]
+  assert.deepEqual(Problems(bad), ['a rule names section "Floor", which the hall lacks'])
+})
+
+test('13. a layout holds from the first version out of draft, across a crash', () => {
+  const club: Layout = { sections: [{ name: 'Stalls', place: 'front', rows: 2, perRow: 3 }] }
+  const SALE13: Input[] = [
+    cat(play('draft', club)), cat(play('draft')),
+    cat(play('on_sale')), buy(1, 'play', 0, 'a'),
+    cat(play('on_sale', club)), buy(2, 'play', 0, 'b'), buy(3, 'play', 978, 'c'),
+  ]
+  const office = fresh()
+  const whole = Run(office, SALE13)
+  // the theatre holds: the club layout came after the sale opened
+  assert.deepEqual(Text(whole), ['a play:1 front 90', 'b play:2 front 90', 'c play:978 up 30'])
+  assert.equal(office.sales.get('play')!.layoutKept, true)
+  for (let k = 0; k <= whole.length; k++) {
+    const written = whole.slice(0, k)
+    assert.deepEqual(Text([...written, ...Run(new BoxOffice(Replay(written)), SALE13)]), Text(whole), `crash after ${k} replies`)
+  }
+})
+
+test('14. LayoutProblems refuses a hall of too many seats and a name used twice', () => {
+  // 4800 + 100 seats: under the cap, so the name used twice is the one problem
+  assert.deepEqual(LayoutProblems({ sections: [{ name: 'Huge', place: 'front', rows: 60, perRow: 80 }, { name: 'Huge', place: 'back', rows: 10, perRow: 10 }] }),
+    ['section "Huge": a name of 1 to 24 characters, used once'])
+  assert.deepEqual(LayoutProblems({ sections: [{ name: 'A', place: 'front', rows: 60, perRow: 80 }, { name: 'B', place: 'back', rows: 60, perRow: 80 }] }), ['the layout holds 9600 seats, more than 5000'])
+  assert.deepEqual(LayoutProblems({ sections: [] }), ['the layout needs a section'])
 })

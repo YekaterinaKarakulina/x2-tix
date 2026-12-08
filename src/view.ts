@@ -30,7 +30,13 @@
 // The view redraws at most once a frame, and touches only the seats whose look changed, since a
 // rush brings thousands of replies a second.
 
-import { SEATS, SECTIONS, STAGE, SeatLabel, SeatOf, VIEW_H, VIEW_W, type Section } from './hall'
+import { ARENA, LabelIn, SeatIn, type Geometry, type Section } from './hall'
+import { GeometryOf } from './layout'
+
+// The hall the page draws: the event's, once the catalog brings it.
+let G: Geometry = ARENA
+const SeatLabel = (n: number) => LabelIn(G, n)
+const SeatOf = (n: number) => SeatIn(G, n)
 import { SeatCategories, type Category, type Event } from './model'
 import type { Result, Service } from './service'
 import { WhenText } from './home'
@@ -79,9 +85,10 @@ const STATE_BANNER: Record<string, string> = {
 export class EventView {
   readonly #svc: Service
   readonly #svg: SVGSVGElement
-  readonly #pulse: SVGGElement
-  readonly #dots: SVGElement[] = []
-  readonly #drawn: string[] = []
+  #pulse: SVGGElement
+  #dots: SVGElement[] = []
+  #drawn: string[] = []
+  #drawnOf: Geometry | null = null // the hall the svg holds
   readonly #status: HTMLElement
   readonly #title: HTMLElement
   readonly #when: HTMLElement
@@ -109,32 +116,8 @@ export class EventView {
     this.#banner = h('div', 'banner')
     root.append(this.#banner)
 
-    this.#svg = Svg('svg', { viewBox: `0 0 ${VIEW_W} ${VIEW_H}`, class: 'hall' }) as SVGSVGElement
-    const stage = Svg('g', { class: 'stage' })
-    stage.append(Svg('rect', { x: STAGE.x, y: STAGE.y, width: STAGE.w, height: STAGE.h, rx: 10 }))
-    const stext = Svg('text', { x: STAGE.x + STAGE.w / 2, y: STAGE.y + STAGE.h / 2 + 8, 'text-anchor': 'middle' })
-    stext.textContent = 'STAGE'
-    stage.append(stext)
-    this.#svg.append(stage)
-    for (const section of SECTIONS.values()) {
-      const g = Svg('g', { class: 'section' })
-      g.append(Svg('rect', { x: section.x, y: section.y, width: section.w, height: section.h, rx: 6 }))
-      const t = Svg('text', { x: section.x + section.w / 2, y: section.y - 8, 'text-anchor': 'middle' })
-      t.textContent = section.name === 'Floor' ? 'FLOOR' : section.name
-      g.append(t)
-      this.#svg.append(g)
-    }
-    const seats = Svg('g', { class: 'seats' })
-    for (const seat of SEATS) {
-      const dot = Svg('circle', { cx: seat.x, cy: seat.y, r: seat.r, class: 'seat', 'data-seat': seat.number })
-      dot.append(Object.assign(Svg('title', {}), { textContent: SeatLabel(seat.number) }))
-      this.#dots.push(dot)
-      this.#drawn.push('')
-      seats.append(dot)
-    }
-    this.#svg.append(seats)
+    this.#svg = Svg('svg', { class: 'hall' }) as SVGSVGElement
     this.#pulse = Svg('g', { class: 'pulses' }) as SVGGElement
-    this.#svg.append(this.#pulse)
     this.#svg.addEventListener('click', (ev) => this.#click(ev))
     this.#back = Btn('← Whole hall', 'back', () => this.#setZoom(null))
 
@@ -144,6 +127,40 @@ export class EventView {
     root.append(h('div', 'buy-layout', h('div', 'hall-col', this.#svg, this.#back), h('aside', 'side', this.#legend, this.#cartBox, this.#mine)))
     svc.onChange(() => this.#schedule())
     this.#schedule()
+  }
+
+  // Draw hall G: the stage, the sections and a dot per seat, each to be coloured by #render.
+  #drawHall(g: Geometry) {
+    G = g
+    this.#drawnOf = g
+    this.#zoom = null
+    this.#svg.setAttribute('viewBox', `0 0 ${g.viewW} ${g.viewH}`)
+    const stage = Svg('g', { class: 'stage' })
+    stage.append(Svg('rect', { x: g.stage.x, y: g.stage.y, width: g.stage.w, height: g.stage.h, rx: 10 }))
+    const stext = Svg('text', { x: g.stage.x + g.stage.w / 2, y: g.stage.y + g.stage.h / 2 + 8, 'text-anchor': 'middle' })
+    stext.textContent = 'STAGE'
+    stage.append(stext)
+    const parts: SVGElement[] = [stage]
+    for (const section of g.sections.values()) {
+      const sg = Svg('g', { class: 'section' })
+      sg.append(Svg('rect', { x: section.x, y: section.y, width: section.w, height: section.h, rx: 6 }))
+      const t = Svg('text', { x: section.x + section.w / 2, y: section.y - 8, 'text-anchor': 'middle' })
+      t.textContent = section.name === 'Floor' ? 'FLOOR' : section.name
+      sg.append(t)
+      parts.push(sg)
+    }
+    const seats = Svg('g', { class: 'seats' })
+    this.#dots = []
+    this.#drawn = []
+    for (const seat of g.seats) {
+      const dot = Svg('circle', { cx: seat.x, cy: seat.y, r: seat.r, class: 'seat', 'data-seat': seat.number })
+      dot.append(Object.assign(Svg('title', {}), { textContent: SeatLabel(seat.number) }))
+      this.#dots.push(dot)
+      this.#drawn.push('')
+      seats.append(dot)
+    }
+    this.#pulse = Svg('g', { class: 'pulses' }) as SVGGElement
+    this.#svg.replaceChildren(...parts, seats, this.#pulse)
   }
 
   #schedule() {
@@ -181,7 +198,7 @@ export class EventView {
   #setZoom(section: Section | null) {
     this.#zoom = section
     const pad = 24
-    const box = section ? [section.x - pad, section.y - pad * 2, section.w + pad * 2, section.h + pad * 3] : [0, 0, VIEW_W, VIEW_H]
+    const box = section ? [section.x - pad, section.y - pad * 2, section.w + pad * 2, section.h + pad * 3] : [0, 0, G.viewW, G.viewH]
     this.#svg.setAttribute('viewBox', box.join(' '))
     this.#schedule()
   }
@@ -230,7 +247,9 @@ export class EventView {
 
     // the seats: a seat sold leaves the cart
     this.#cart = this.#cart.filter((s) => !svc.owner.has(s))
-    for (let i = 0; i < SEATS.length; i++) {
+    const g = ev ? GeometryOf(ev.layout) : null
+    if (g && g !== this.#drawnOf) this.#drawHall(g)
+    for (let i = 0; i < this.#dots.length; i++) {
       const [cls, fill] = this.#look(i + 1)
       const key = `${cls}|${fill}`
       if (key !== this.#drawn[i]) {

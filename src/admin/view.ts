@@ -9,13 +9,12 @@
 // it into the category the brush holds.  Save writes the draft as the event's next version.
 // The journal lists every version, who wrote it and when.
 
-import { SEATS, SECTIONS, STAGE, VIEW_H, VIEW_W } from '../hall'
+import { GeometryOf, PLACES, PRESETS, Total, type Layout, type Place } from '../layout'
 import { KINDS, Problems, SeatCategories, type Category, type Event, type Rule, type SaleState } from '../model'
 import type { StatsMsg } from '../tixmsg'
 import type { AdminService } from './service'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
-const SECTION_NAMES = ['Floor', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
 const PALETTE = ['#ffc83d', '#ff7ac6', '#2fc9a8', '#5b6fd6', '#8a90ad', '#ff8a3d', '#a06bff', '#3dd6ff']
 
 type Tab = 'dashboard' | 'edit' | 'journal'
@@ -50,6 +49,7 @@ function Template(): Event {
   const d = new Date(Date.now() + 30 * 86400e3)
   return {
     id: '', kind: 'concert', title: '', date: `${d.toISOString().slice(0, 10)}T20:00`, venue: 'The Arena', currency: 'EUR',
+    layout: structuredClone(PRESETS[0].layout),
     categories: [
       { id: 'vip', name: 'VIP', price: 180, color: PALETTE[0] },
       { id: 'floor', name: 'Floor', price: 110, color: PALETTE[1] },
@@ -260,16 +260,17 @@ export class AdminView {
   // it into the brush's category.
   #map(ev: Event, edit: boolean): Element {
     const cats = SeatCategories(ev)
-    const box = svg('svg', { viewBox: `0 0 ${VIEW_W} ${VIEW_H}`, class: `map ${edit ? 'edit' : ''}` })
-    box.append(svg('rect', { x: STAGE.x, y: STAGE.y, width: STAGE.w, height: STAGE.h, rx: 10, class: 'stage' }))
-    for (const sec of SECTIONS.values()) {
+    const g = GeometryOf(ev.layout)
+    const box = svg('svg', { viewBox: `0 0 ${g.viewW} ${g.viewH}`, class: `map ${edit ? 'edit' : ''}` })
+    box.append(svg('rect', { x: g.stage.x, y: g.stage.y, width: g.stage.w, height: g.stage.h, rx: 10, class: 'stage' }))
+    for (const sec of g.sections.values()) {
       const r = svg('rect', { x: sec.x, y: sec.y, width: sec.w, height: sec.h, rx: 6, class: 'sec', 'data-sec': sec.name })
       box.append(r)
       const t = svg('text', { x: sec.x + sec.w / 2, y: sec.y - 6, 'text-anchor': 'middle', class: 'sec-lbl' })
       t.textContent = sec.name
       box.append(t)
     }
-    for (const seat of SEATS) {
+    for (const seat of g.seats) {
       const c = cats[seat.number - 1]
       box.append(svg('circle', { cx: seat.x, cy: seat.y, r: seat.r, fill: c ? c.color : '#2a3050', 'data-sec': seat.section.name, 'data-row': seat.row }))
     }
@@ -371,7 +372,7 @@ export class AdminView {
         r.category = cat.value
         this.#rerenderEditor()
       })
-      const sec = h('select', {}, ...SECTION_NAMES.map((s) => h('option', { value: s, ...(s === r.section ? { selected: '' } : {}) }, s)))
+      const sec = h('select', {}, ...[...GeometryOf(ev.layout).sections.keys()].map((s) => h('option', { value: s, ...(s === r.section ? { selected: '' } : {}) }, s)))
       sec.addEventListener('change', () => {
         r.section = sec.value
         this.#rerenderEditor()
@@ -418,6 +419,7 @@ export class AdminView {
     return h('div', { class: 'editor' },
       h('div', { class: 'actions' }, save, revert, h('span', { class: 'note' }, this.#note)), problems,
       fields,
+      this.#layoutPanel(ev),
       h('div', { class: 'grid2' },
         h('div', { class: 'panel' }, h('h3', {}, 'Price categories'), catTable, h('div', { class: 'row' }, addCat, offBrush),
           h('h3', {}, 'Rules'), h('p', { class: 'dim' }, 'A seat takes the category of the first rule that covers it; a seat no rule covers is not for sale. A click on a section of the map puts the whole section in the brush’s category.'),
@@ -426,6 +428,88 @@ export class AdminView {
   }
 
   #problemsEl: HTMLElement | null = null
+
+  // Whether the layout of the event being edited may change: a new event, or one whose every
+  // version is a draft.  The box office holds the layout of the first version out of draft.
+  #layoutOpen(ev: Event): boolean {
+    return this.#isNew || (this.#svc.versions.get(ev.id) ?? []).every((v) => v.event.state === 'draft')
+  }
+
+  // The hall's layout: a preset or a copy to start from, then its sections, nearest the stage
+  // first, each with its place, rows and seats in a row.
+  #layoutPanel(ev: Event): HTMLElement {
+    const open = this.#layoutOpen(ev)
+    const head = h('h3', {}, `Hall layout: ${GeometryOf(ev.layout).seats.length} seats`)
+    if (!ev.layout && !open) {
+      return h('div', { class: 'panel' }, head, h('p', { class: 'dim' }, 'This event sells in the Arena of 1000 seats, the hall of the events before layouts; its seats stay as sold.'))
+    }
+    // a new layout keeps the rules of the sections it still has, and puts each new section in the first category
+    const use = (layout: Layout) => {
+      ev.layout = structuredClone(layout)
+      const names = new Set(layout.sections.map((x) => x.name))
+      ev.rules = ev.rules.filter((r) => names.has(r.section))
+      for (const sec of layout.sections) {
+        if (!ev.rules.some((r) => r.section === sec.name) && ev.categories[0]) ev.rules.push({ category: ev.categories[0].id, section: sec.name })
+      }
+      this.#rerenderEditor()
+    }
+    const from = h('select', {}, h('option', { value: '' }, 'Start from…'),
+      ...PRESETS.map((p) => h('option', { value: `p:${p.id}` }, `${p.name} (${Total(p.layout)} seats)`)),
+      ...this.#svc.events().filter((e) => e.layout && e.id !== ev.id).map((e) => h('option', { value: `e:${e.id}` }, `The hall of ${e.title} (${Total(e.layout!)} seats)`)))
+    from.addEventListener('change', () => {
+      const [kind, id] = [from.value.slice(0, 1), from.value.slice(2)]
+      const layout = kind === 'p' ? PRESETS.find((p) => p.id === id)?.layout : this.#svc.event(id)?.layout
+      if (layout) use(layout)
+    })
+    if (!open) from.disabled = true
+    const layout = ev.layout ?? { sections: [] }
+    const rows = layout.sections.map((sec, i) => {
+      const name = h('input', { value: sec.name })
+      name.addEventListener('change', () => {
+        for (const r of ev.rules) if (r.section === sec.name) r.section = name.value
+        sec.name = name.value
+        this.#rerenderEditor()
+      })
+      const place = h('select', {}, ...PLACES.map((p) => h('option', { value: p, ...(p === sec.place ? { selected: '' } : {}) }, p)))
+      place.addEventListener('change', () => {
+        sec.place = place.value as Place
+        this.#rerenderEditor()
+      })
+      const num = (key: 'rows' | 'perRow') => {
+        const inp = h('input', { type: 'number', min: '1', value: String(sec[key]) })
+        inp.addEventListener('change', () => {
+          sec[key] = Math.round(Number(inp.value))
+          this.#rerenderEditor()
+        })
+        return inp
+      }
+      const up = button('↑', 'ghost', () => {
+        if (i > 0) [layout.sections[i - 1], layout.sections[i]] = [layout.sections[i], layout.sections[i - 1]]
+        this.#rerenderEditor()
+      })
+      const del = button('✕', 'ghost', () => {
+        layout.sections.splice(i, 1)
+        ev.rules = ev.rules.filter((r) => r.section !== sec.name)
+        this.#rerenderEditor()
+      })
+      const cells: HTMLElement[] = [name, place, num('rows'), num('perRow')]
+      if (!open) for (const c of cells) (c as HTMLInputElement).disabled = true
+      return h('tr', {}, ...cells.map((c) => h('td', {}, c)), h('td', { class: 'dim' }, `${sec.rows * sec.perRow}`), h('td', {}, ...(open ? [up, del] : [])))
+    })
+    const add = button('+ Section', '', () => {
+      let n = layout.sections.length + 1
+      while (layout.sections.some((x) => x.name === `Section ${n}`)) n++
+      ev.layout = { sections: [...layout.sections, { name: `Section ${n}`, place: 'back', rows: 5, perRow: 20 }] }
+      if (ev.categories[0]) ev.rules.push({ category: ev.categories[0].id, section: `Section ${n}` })
+      this.#rerenderEditor()
+    })
+    const table = h('table', { class: 'rules' }, h('tr', {}, h('th', {}, 'Section'), h('th', {}, 'Place'), h('th', {}, 'Rows'), h('th', {}, 'Seats in a row'), h('th', {}, 'Seats'), h('th', {}, '')), ...rows)
+    return h('div', { class: 'panel' }, head,
+      h('p', { class: 'dim' }, open
+        ? 'Sections nearest the stage first: their seats number in this order, and the best free seat is the lowest number. The layout holds once the sale opens.'
+        : 'The sale has opened, so the layout holds: its seat numbers stay as sold.'),
+      h('div', { class: 'row' }, from), table, ...(open ? [add] : []))
+  }
 
   #refreshProblems() {
     if (!this.#problemsEl || !this.#draft) return
@@ -443,7 +527,7 @@ export class AdminView {
     }
     return h('div', { class: 'legend' }, ...ev.categories.map((c: Category) =>
       h('span', {}, h('i', { class: 'sw', style: `background:${c.color}` }), `${c.name}: ${caps.get(c.id) ?? 0}`)),
-      h('span', { class: 'dim' }, `on sale: ${total} of ${SEATS.length}`))
+      h('span', { class: 'dim' }, `on sale: ${total} of ${GeometryOf(ev.layout).seats.length}`))
   }
 
   // Write EV and say NOTE when it is written; the page selects it once the catalog brings it back.

@@ -150,3 +150,27 @@ export function SeatLabel(number: number): string {
   const seat = SeatOf(number)
   return seat ? `${seat.section.label}, row ${seat.row}, seat ${seat.pos}` : `seat ${number}`
 }
+
+// The drawing of a hall: its seats, numbered from 1 nearest the stage, its sections by name,
+// the stage, and the size of the drawing.  The Arena below is the hall of an event that carries
+// no layout; layout.ts builds one for every other.
+export interface Geometry {
+  seats: Seat[]
+  sections: Map<string, Section>
+  stage: { x: number; y: number; w: number; h: number }
+  viewW: number
+  viewH: number
+}
+
+export const ARENA: Geometry = { seats: SEATS, sections: SECTIONS, stage: STAGE, viewW: VIEW_W, viewH: VIEW_H }
+
+// The seat NUMBER of hall G, or undefined when it has none.
+export function SeatIn(g: Geometry, number: number): Seat | undefined {
+  return Number.isInteger(number) && number >= 1 && number <= g.seats.length ? g.seats[number - 1] : undefined
+}
+
+// What a buyer reads for seat NUMBER of hall G: 'Floor, row 2, seat 7'.
+export function LabelIn(g: Geometry, number: number): string {
+  const seat = SeatIn(g, number)
+  return seat ? `${seat.section.label}, row ${seat.row}, seat ${seat.pos}` : `seat ${number}`
+}

@@ -15,34 +15,46 @@
 // between a decision and its reply leaves no reply, so the next start decides that request
 // again from the seats the replies record.  Each seat thus sells once across restarts.  A seat
 // sold keeps its buyer when the operator moves it to another category or off sale.
+//
+// An event's layout, which numbers its seats, holds from the first version that leaves draft:
+// a later version's layout is passed over, so a seat number never moves under a ticket sold.
+// The rule rests on the catalog alone, so a restart, which reads the replies before the
+// catalog, holds the same layout.
 
-import { NSEAT } from '../src/hall'
 import { SeatCategories, type Category, type Event } from '../src/model'
 import { BuyOf, EventOf, SoldOf, SoldRecord, type Reason, type StatsMsg } from '../src/tixmsg'
 
 // The seats of one event: who holds each, and what the sale took, by category.
 export class Sale {
   ev: Event | null = null // the event's latest version, or null while the catalog names none
-  cats: (Category | null)[] = new Array(NSEAT).fill(null) // each seat's category; null: not on sale
-  owner: string[] = new Array(NSEAT).fill('') // each seat's buyer; '': free
+  cats: (Category | null)[] = [] // each seat's category; null: not on sale
+  owner = new Map<number, string>() // each sold seat's buyer
+  frozen: Event['layout'] | null = null // the layout of the first version out of draft
+  layoutKept = false // a later version brought another layout, which the box office passed over
   nsold = 0
   revenue = 0
   sold = new Map<string, { n: number; revenue: number }>() // by category id, as the replies record
   nrequest = 0 // requests this box office decided since it started
   nrefused = 0 // of those, the ones it refused
 
-  // Take version EV of the event: its categories and state apply to every later request.
+  // Take version EV of the event: its categories and state apply to every later request; its
+  // layout does while the event never left draft.
   setEvent(ev: Event) {
+    if (this.frozen !== null && JSON.stringify(ev.layout ?? null) !== JSON.stringify(this.frozen ?? null)) {
+      ev = { ...ev, layout: this.frozen ?? undefined }
+      this.layoutKept = true
+    }
+    if (this.frozen === null && ev.state !== 'draft') this.frozen = ev.layout ?? undefined
     this.ev = ev
     this.cats = SeatCategories(ev)
   }
 
   // Record that SEAT sold to ACCOUNT in category CAT for PRICE.  Throws when the seat is taken.
   sell(seat: number, account: string, cat: string, price: number) {
-    if (seat < 1 || seat > NSEAT || this.owner[seat - 1] !== '') {
+    if (!Number.isInteger(seat) || seat < 1 || this.owner.has(seat)) {
       throw new Error(`tix: seat ${seat} is not free to sell to ${account}`)
     }
-    this.owner[seat - 1] = account
+    this.owner.set(seat, account)
     this.nsold++
     this.revenue += price
     const s = this.sold.get(cat) ?? { n: 0, revenue: 0 }
@@ -57,14 +69,14 @@ export class Sale {
     if (!this.ev) return { seat: 0, reason: 'no_such_event' }
     if (this.ev.state !== 'on_sale') return { seat: 0, reason: 'not_on_sale' }
     if (want === 0) {
-      for (let i = 0; i < NSEAT; i++) {
+      for (let i = 0; i < this.cats.length; i++) {
         const c = this.cats[i]
-        if (c && this.owner[i] === '' && (category === '' || c.id === category)) return { seat: i + 1, reason: 'ok' }
+        if (c && !this.owner.has(i + 1) && (category === '' || c.id === category)) return { seat: i + 1, reason: 'ok' }
       }
       return { seat: 0, reason: 'sold_out' }
     }
-    if (!Number.isInteger(want) || want < 1 || want > NSEAT || !this.cats[want - 1]) return { seat: 0, reason: 'not_for_sale' }
-    if (this.owner[want - 1] !== '') return { seat: 0, reason: 'taken' }
+    if (!Number.isInteger(want) || want < 1 || want > this.cats.length || !this.cats[want - 1]) return { seat: 0, reason: 'not_for_sale' }
+    if (this.owner.has(want)) return { seat: 0, reason: 'taken' }
     return { seat: want, reason: 'ok' }
   }
 }
