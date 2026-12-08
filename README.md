@@ -178,14 +178,14 @@ and revenue, pauses and closes the sale, checks the journal, and archives its ev
 
 ### The box office
 
-The reply stream is the box office's record of what it did, in order.  A box office that
-starts reads it to its eof and holds every seat sold or held, reads the catalog to its eof,
-then reads the request stream from its start: it passes over each request the replies
-answered, in order, and decides every later one live.  It exits on any failure, a lost
-connection among them, and systemd starts it again; a crash between a decision and its reply
-leaves no reply, so the restart decides that request again, and no seat sells twice.  `office/hall.test.ts` checks a
-crash after every prefix of the replies, with two events, state changes and a price change
-among the requests.
+The reply stream is the box office's record of what it did, in order.  A box office that starts
+reads it to its eof and holds every seat sold or held, reads the catalog to its eof, then reads
+the request stream from its start: it passes over each request the replies answered, in order,
+and decides every later one live.  It exits on any failure, a lost connection among them, and
+systemd starts it again; a crash between a decision and its reply leaves no reply, so the
+restart decides that request again, and no seat sells twice.  `office/hall.test.ts` checks a
+crash after every prefix of the replies, with two events, state changes and a price change among
+the requests.
 
 - A price change applies to the requests after it; a seat held keeps the price it was held at.
 - The box office keeps no clock: a hold ends only by a confirm or a release, which the front
