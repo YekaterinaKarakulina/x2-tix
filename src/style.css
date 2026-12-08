@@ -1,4 +1,6 @@
-/* The buyers' site: the events, and an event's hall with every free seat in its price's colour. */
+/* The buyers' site: the events, and an event's hall with every free seat in its price's colour.
+   The theme is the variables of :root alone; a seat's colour is its category's, which the event
+   gives. */
 :root {
   --bg: #0d0f1a;
   --panel: #161a2b;
@@ -10,7 +12,12 @@
   --fan: #2fc9a8;
   --mine: #ffc83d;
   --clash: #ff4d5e;
-  --stage: #ff7ac6;
+  --stage: #ff7ac6; /* the accent: titles, the stage's outline, a ticket's edge */
+  --stage-fill: #2a1830;
+  --stage-glow: rgba(255, 122, 198, 0.55);
+  --hall-glow: #241a3a; /* the light over the hall, from the stage */
+  --banner: #2a2216;
+  --held-fill: #5a4a1a; /* a seat the buyer holds, not yet paid */
 }
 
 * {
@@ -98,7 +105,7 @@ body {
 }
 
 .banner {
-  background: #2a2216;
+  background: var(--banner);
   border: 1px solid var(--mine);
   color: var(--mine);
   border-radius: 10px;
@@ -222,7 +229,7 @@ body {
   min-height: 300px;
   width: 100%;
   height: 0;
-  background: radial-gradient(ellipse at 50% 0%, #241a3a 0%, var(--bg) 60%);
+  background: radial-gradient(ellipse at 50% 0%, var(--hall-glow) 0%, var(--bg) 60%);
   border: 1px solid var(--line);
   border-radius: 12px;
   touch-action: manipulation;
@@ -252,10 +259,10 @@ body {
 }
 
 .stage rect {
-  fill: #2a1830;
+  fill: var(--stage-fill);
   stroke: var(--stage);
   stroke-width: 2;
-  filter: drop-shadow(0 0 12px rgba(255, 122, 198, 0.55));
+  filter: drop-shadow(0 0 12px var(--stage-glow));
 }
 
 .stage text {
@@ -483,7 +490,7 @@ body {
   stroke: var(--mine);
   stroke-width: 2;
   stroke-dasharray: 2 2;
-  fill: #5a4a1a;
+  fill: var(--held-fill);
 }
 
 .side input.email {

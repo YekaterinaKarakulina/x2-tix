@@ -8,7 +8,8 @@
   --ok: #2fc9a8;
   --warn: #ff4d5e;
   --accent: #ffc83d;
-  --pink: #ff7ac6;
+  --stage: #ff7ac6; /* the accent, as on the buyers' site */
+  --stage-fill: #2a1830;
 }
 
 * {
@@ -43,7 +44,7 @@ body {
 }
 
 .brand b {
-  color: var(--pink);
+  color: var(--stage);
 }
 
 .who,
@@ -417,8 +418,8 @@ input[type='color'] {
 }
 
 .map .stage {
-  fill: #2a1830;
-  stroke: var(--pink);
+  fill: var(--stage-fill);
+  stroke: var(--stage);
 }
 
 .map .sec {
