@@ -17,8 +17,14 @@ tix.2-29-187-39.sslip.io {
 	handle /api/* {
 		reverse_proxy 127.0.0.1:3300
 	}
+	# a page (/, /admin/) asks again on every visit, so a deploy reaches an open browser at its
+	# next load; the assets carry their content's hash in their names, so they never change
 	handle {
 		root * /srv/x2-tix
+		@assets path /assets/*
+		@pages not path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header @pages Cache-Control "no-cache"
 		file_server
 	}
 }
